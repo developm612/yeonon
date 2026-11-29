@@ -4,12 +4,14 @@
  * 변경은 DB 함수로만: cancel_booking(관리자 호출 = 강제 취소), admin_run_booking_jobs(만료·완료 처리).
  * 예약 작업은 pg_cron이 5분마다 돌리지만, 확인할 때 기다리지 않도록 [지금 처리] 버튼을 둔다.
  * 예약 하나 = 한 줄. 줄을 누르면 응답·취소 내역, 메모, 강제 취소가 펼쳐진다.
+ * 위쪽 달력은 만남 날짜(한국 시간) 기준 하루별 예약 수. 날짜를 누르면(?date=YYYY-MM-DD) 그날 예약만 목록·탭 숫자에 나온다.
  */
 import BaseLayout from '../../layouts/BaseLayout.astro';
 import AreaNav from '../../components/account/AreaNav.astro';
 import Icon from '../../components/Icon.astro';
 import ExportForm from '../../components/admin/ExportForm.astro';
 import Notice from '../../components/account/Notice.astro';
+import BookingCalendar, { type DayCount } from '../../components/admin/BookingCalendar.astro';
 import { ADMIN_NAV } from '../../data/accountNav';
 import { BOOKING_STATUS, BOOKING_STATUSES, STATUS_TONE_CLASS, kstWhen, priceText, type BookingStatus } from '../../data/bookingOptions';
 import { BOOKING_COLUMNS, bookingErrorCode, bookingMessage, type BookingRow } from '../../lib/bookings';
@@ -27,7 +29,34 @@ const PAGE = 50;
 const tab = Astro.url.searchParams.get('status') ?? 'pending';
 const current: BookingStatus | 'all' = (BOOKING_STATUSES as string[]).includes(tab) ? (tab as BookingStatus) : tab === 'all' ? 'all' : 'pending';
 const page = Math.max(1, Number(Astro.url.searchParams.get('page')) || 1);
-const back = (notice: string) => `/admin/bookings?status=${current}&page=${page}&notice=${notice}`;
+
+// 달력: 한국 시간 기준 날짜. ?month=YYYY-MM(보는 달), ?date=YYYY-MM-DD(고른 날 — 목록을 그날로 좁힌다)
+const kstDate = (d: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul' }).format(d);
+const today = kstDate(new Date());
+const dateParam = Astro.url.searchParams.get('date') ?? '';
+const noon = new Date(`${dateParam}T12:00:00+09:00`);
+const date = /^\d{4}-\d{2}-\d{2}$/.test(dateParam) && !Number.isNaN(noon.getTime()) && kstDate(noon) === dateParam ? dateParam : null;
+const monthParam = Astro.url.searchParams.get('month') ?? '';
+const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(monthParam) ? monthParam : (date ?? today).slice(0, 7);
+const [cy, cm] = month.split('-').map(Number);
+const monthStart = `${month}-01T00:00:00+09:00`;
+const monthEnd = `${cm === 12 ? cy + 1 : cy}-${String(cm === 12 ? 1 : cm + 1).padStart(2, '0')}-01T00:00:00+09:00`;
+const dayStart = date ? `${date}T00:00:00+09:00` : null;
+const dayEnd = date ? new Date(new Date(`${date}T00:00:00+09:00`).getTime() + 86_400_000).toISOString() : null;
+
+/** 목록 주소: 지금 고른 상태·날짜·달을 유지한다 */
+const hrefFor = (p: { status?: string; page?: number; date?: string | null; month?: string; notice?: string }) => {
+  const q = new URLSearchParams({ status: p.status ?? current });
+  const d = p.date === undefined ? date : p.date;
+  if (d) q.set('date', d);
+  q.set('month', p.month ?? month);
+  if (p.page && p.page > 1) q.set('page', String(p.page));
+  if (p.notice) q.set('notice', p.notice);
+  return `/admin/bookings?${q}`;
+};
+// 달력에서 날짜를 누르면 그날 예약을 상태 구분 없이(전체) 본다. 날짜를 다시 누르면 해제.
+const calendarHref = (p: { month: string; date?: string | null }) => hrefFor({ ...p, status: p.date ? 'all' : current, date: p.date ?? null });
+const back = (notice: string) => hrefFor({ page, notice });
 
 let error: string | null = null;
 let ran: { expired: number; completed: number } | null = null;
@@ -60,12 +89,32 @@ if (Astro.request.method === 'POST') {
 
 let list = supabase.from('bookings').select(BOOKING_COLUMNS, { count: 'exact' });
 if (current !== 'all') list = list.eq('status', current);
+if (dayStart && dayEnd) list = list.gte('starts_at', dayStart).lt('starts_at', dayEnd);
 list = current === 'pending' ? list.order('respond_by') : current === 'confirmed' ? list.order('starts_at') : list.order('created_at', { ascending: false });
-const [{ data, count: total, error: listError }, ...counts] = await Promise.all([
+const countOf = (s: BookingStatus) => {
+  const q = supabase.from('bookings').select('id', { count: 'exact', head: true }).eq('status', s);
+  return dayStart && dayEnd ? q.gte('starts_at', dayStart).lt('starts_at', dayEnd) : q;
+};
+const [{ data, count: total, error: listError }, { data: monthRows, error: monthError }, ...counts] = await Promise.all([
   list.range((page - 1) * PAGE, page * PAGE - 1),
-  ...BOOKING_STATUSES.map((s) => supabase.from('bookings').select('id', { count: 'exact', head: true }).eq('status', s)),
+  supabase.from('bookings').select('status, starts_at').gte('starts_at', monthStart).lt('starts_at', monthEnd).limit(5000),
+  ...BOOKING_STATUSES.map(countOf),
 ]);
 dbError(listError, 'admin list bookings');
+dbError(monthError, 'admin booking calendar');
+
+// 하루별 집계 (한국 시간 날짜 기준)
+const dayCounts: Record<string, DayCount> = {};
+for (const r of (monthRows ?? []) as { status: BookingStatus; starts_at: string }[]) {
+  const key = kstDate(new Date(r.starts_at));
+  const c = (dayCounts[key] ??= { total: 0, confirmed: 0, completed: 0, off: 0, pending: 0 });
+  c.total += 1;
+  if (r.status === 'confirmed') c.confirmed += 1;
+  else if (r.status === 'completed') c.completed += 1;
+  else if (r.status === 'pending') c.pending += 1;
+  else c.off += 1; // declined · expired · cancelled
+}
+const [, dm, dd] = (date ?? '').split('-').map(Number);
 const rows = (data ?? []) as BookingRow[];
 const jigiIds = [...new Set(rows.map((r) => r.jigi_id))];
 const { data: people } = jigiIds.length ? await supabase.from('profiles').select('id, display_name').in('id', jigiIds) : { data: [] };
@@ -95,9 +144,18 @@ const tabs: (BookingStatus | 'all')[] = [...BOOKING_STATUSES, 'all'];
       {ran && <Notice class="mt-6">처리했어요: 만료 {ran.expired}건 · 완료 {ran.completed}건</Notice>}
       {error && <Notice tone="error" class="mt-6">{error}</Notice>}
 
-      <nav aria-label="예약 상태" class="mt-8 flex flex-wrap gap-1.5">
+      <BookingCalendar month={month} today={today} selected={date} counts={dayCounts} hrefFor={calendarHref} />
+
+      {date && (
+        <p class="mt-6 flex flex-wrap items-center gap-2 text-sm">
+          <span class="font-bold">{dm}월 {dd}일 만남 예약</span>
+          <a href={hrefFor({ date: null })} class="rounded-full border border-border px-3 py-1 text-xs font-semibold hover:border-text">날짜 선택 해제 ✕</a>
+        </p>
+      )}
+
+      <nav aria-label="예약 상태" class:list={[date ? 'mt-3' : 'mt-8', 'flex flex-wrap gap-1.5']}>
         {tabs.map((s, i) => (
-          <a href={`/admin/bookings?status=${s}`} aria-current={s === current ? 'page' : undefined}
+          <a href={hrefFor({ status: s })} aria-current={s === current ? 'page' : undefined}
             class:list={['inline-flex min-h-10 items-center gap-1.5 rounded-full px-4 text-sm font-semibold', s === current ? 'bg-text text-white' : 'bg-surface text-muted shadow-card hover:text-text']}>
             {s === 'all' ? '전체' : BOOKING_STATUS[s].ko}
             {s !== 'all' && <span class="tabular-nums opacity-80">{counts[i]?.count ?? 0}</span>}
@@ -162,9 +220,9 @@ const tabs: (BookingStatus | 'all')[] = [...BOOKING_STATUSES, 'all'];
 
       {pages > 1 && (
         <nav aria-label="페이지" class="mt-6 flex items-center gap-3 text-sm">
-          {page > 1 && <a href={`/admin/bookings?status=${current}&page=${page - 1}`} class="font-semibold underline">이전</a>}
+          {page > 1 && <a href={hrefFor({ page: page - 1 })} class="font-semibold underline">이전</a>}
           <span class="text-muted tabular-nums">{page} / {pages}</span>
-          {page < pages && <a href={`/admin/bookings?status=${current}&page=${page + 1}`} class="font-semibold underline">다음</a>}
+          {page < pages && <a href={hrefFor({ page: page + 1 })} class="font-semibold underline">다음</a>}
         </nav>
       )}
     </div>
