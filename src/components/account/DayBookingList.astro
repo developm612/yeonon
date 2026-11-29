@@ -1,0 +1,62 @@
+---
+/**
+ * 달력에서 고른 날의 예약 자세히 보기 (지기 화면 /partner/bookings · /partner/routes).
+ * 한 예약 = 한 카드: 시간, 상태(달력과 같은 색), 루트, 인원·여행자, 금액, 요청·응답 시각, 메모·사유. 누르면 예약 상세로.
+ */
+import { BOOKING_STATUS, DECLINE_REASONS, JIGI_CANCEL_REASONS, TRAVELER_CANCEL_REASONS, kstWhen, priceText, reasonLabel, type BookingStatus } from '../../data/bookingOptions';
+import { kstTime } from '../../lib/bookingCalendar';
+import type { BookingRow } from '../../lib/bookings';
+
+interface Props {
+  bookings: BookingRow[];
+  /** 루트 이름을 숨긴다 (루트별로 묶어 보여 줄 때) */
+  hideRoute?: boolean;
+}
+
+const { bookings, hideRoute = false } = Astro.props;
+
+/** 달력과 같은 색: 확정 초록 / 완료 파랑 / 거절·만료·취소 빨강 / 응답 대기 노랑 */
+const TONE: Record<BookingStatus, { bar: string; badge: string }> = {
+  confirmed: { bar: 'bg-[#15803D]', badge: 'bg-[#E7F6EC] text-[#15803D]' },
+  completed: { bar: 'bg-[#1A5FD0]', badge: 'bg-[#E7F0FE] text-[#1A5FD0]' },
+  declined: { bar: 'bg-[#B42318]', badge: 'bg-[#FDECEC] text-[#B42318]' },
+  expired: { bar: 'bg-[#B42318]', badge: 'bg-[#FDECEC] text-[#B42318]' },
+  cancelled: { bar: 'bg-[#B42318]', badge: 'bg-[#FDECEC] text-[#B42318]' },
+  pending: { bar: 'bg-[#9A6700]', badge: 'bg-[#FFF4D6] text-[#7A5200]' },
+};
+const roleKo = { traveler: '여행자', jigi: '내가', admin: '운영팀', system: '시스템' } as const;
+const cancelText = (b: BookingRow) => {
+  const list = b.cancelled_role === 'traveler' ? TRAVELER_CANCEL_REASONS : JIGI_CANCEL_REASONS;
+  const why = b.cancelled_role === 'admin' ? null : reasonLabel(b.cancel_reason, list, 'ko');
+  return `${b.cancelled_role ? roleKo[b.cancelled_role] : ''} 취소${why ? ` · ${why}` : ''}`;
+};
+---
+<ul class="space-y-2">
+  {bookings.map((b) => (
+    <li>
+      <a href={`/partner/bookings/${b.id}`} class="card relative flex gap-3 overflow-hidden p-4 pl-5 transition-colors hover:border-text">
+        <span class:list={['absolute inset-y-0 left-0 w-1.5', TONE[b.status].bar]} aria-hidden="true"></span>
+        <span class="w-14 shrink-0 font-extrabold tabular-nums md:w-16">
+          {kstTime(b.starts_at)}
+          <span class="block text-xs font-normal text-muted">~ {kstTime(b.ends_at)}</span>
+        </span>
+        <span class="min-w-0 flex-1 text-sm">
+          <span class="flex flex-wrap items-center gap-2">
+            <span class:list={['rounded-full px-2 py-0.5 text-xs font-bold', TONE[b.status].badge]}>{BOOKING_STATUS[b.status].ko}</span>
+            {!hideRoute && <span class="truncate font-bold">{b.route_title}</span>}
+            {b.late_cancel && <span class="text-xs font-semibold text-[#8A1C1C]">24시간 이내 취소</span>}
+          </span>
+          <span class="mt-1 block text-text">{b.party_size}명 · {b.traveler_name || '여행자'} · {priceText(b.list_price, b.final_price, b.promotion_name)}</span>
+          <span class="mt-0.5 block text-xs text-muted tabular-nums">
+            요청 {kstWhen(b.created_at, 'ko')}
+            {b.responded_at && ` · 응답 ${kstWhen(b.responded_at, 'ko')}`}
+            {b.status === 'pending' && b.respond_by && ` · 응답 기한 ${kstWhen(b.respond_by, 'ko')}`}
+          </span>
+          {b.status === 'declined' && b.decline_reason && <span class="mt-0.5 block text-xs text-[#8A1C1C]">거절 · {reasonLabel(b.decline_reason, DECLINE_REASONS, 'ko') ?? '기타'}</span>}
+          {b.status === 'cancelled' && <span class="mt-0.5 block text-xs text-[#8A1C1C]">{cancelText(b)}</span>}
+          {b.note && <span class="mt-1.5 block rounded-lg bg-bg px-2.5 py-1.5 text-xs">메모: {b.note}</span>}
+        </span>
+      </a>
+    </li>
+  ))}
+</ul>

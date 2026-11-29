@@ -2,16 +2,21 @@
 /**
  * 지기 예약 목록: 새 요청(응답 대기, 실시간 + 기한 카운트다운) / 다가오는 만남 / 지난·종료.
  * 읽기는 RLS(내 루트의 예약만). 수락·거절·취소는 상세 화면에서.
+ * 맨 위 달력: 만남 날짜(한국 시간)별 예약 수. 날짜를 누르면(?date=YYYY-MM-DD) 달력 바로 아래에 그날 예약을 자세히 보여 준다.
  */
 import BaseLayout from '../../../layouts/BaseLayout.astro';
 import AreaNav from '../../../components/account/AreaNav.astro';
 import JigiOnly from '../../../components/account/JigiOnly.astro';
+import BookingCalendar from '../../../components/account/BookingCalendar.astro';
+import DayBookingList from '../../../components/account/DayBookingList.astro';
 import PartnerRequests, { type RequestItem } from '../../../components/islands/PartnerRequests';
 import { PARTNER_NAV } from '../../../data/accountNav';
 import { BOOKING_STATUS, STATUS_TONE_CLASS, kstWhen } from '../../../data/bookingOptions';
 import { BOOKING_COLUMNS, type BookingRow } from '../../../lib/bookings';
 import { dbError } from '../../../lib/forms';
 import { loadApprovedJigi } from '../../../lib/routes';
+import { calendarRange, countBookingsByDay, dayTitle, type DayCount } from '../../../lib/bookingCalendar';
+import type { BookingStatus } from '../../../data/bookingOptions';
 
 export const prerender = false;
 
@@ -22,17 +27,31 @@ const jigi = await loadApprovedJigi(supabase, profile);
 let pending: RequestItem[] = [];
 let upcoming: BookingRow[] = [];
 let past: BookingRow[] = [];
+const cal = calendarRange(Astro.url);
+let dayCounts: Record<string, DayCount> = {};
+let dayRows: BookingRow[] = [];
 if (jigi) {
-  const [p, u, d] = await Promise.all([
+  const [p, u, d, m, day] = await Promise.all([
     supabase.from('bookings').select(BOOKING_COLUMNS).eq('jigi_id', profile.id).eq('status', 'pending').order('respond_by').limit(50),
     supabase.from('bookings').select(BOOKING_COLUMNS).eq('jigi_id', profile.id).eq('status', 'confirmed').order('starts_at').limit(100),
     supabase.from('bookings').select(BOOKING_COLUMNS).eq('jigi_id', profile.id).not('status', 'in', '(pending,confirmed)').order('starts_at', { ascending: false }).limit(50),
+    supabase.from('bookings').select('status, starts_at').eq('jigi_id', profile.id).gte('starts_at', cal.monthStart).lt('starts_at', cal.monthEnd).limit(2000),
+    cal.dayStart && cal.dayEnd
+      ? supabase.from('bookings').select(BOOKING_COLUMNS).eq('jigi_id', profile.id).gte('starts_at', cal.dayStart).lt('starts_at', cal.dayEnd).order('starts_at')
+      : Promise.resolve({ data: [], error: null }),
   ]);
-  dbError(p.error ?? u.error ?? d.error, 'load jigi bookings');
+  dbError(p.error ?? u.error ?? d.error ?? m.error ?? day.error, 'load jigi bookings');
+  dayCounts = countBookingsByDay((m.data ?? []) as { status: BookingStatus; starts_at: string }[]);
+  dayRows = (day.data ?? []) as BookingRow[];
   pending = (p.data ?? []) as BookingRow[];
   upcoming = (u.data ?? []) as BookingRow[];
   past = (d.data ?? []) as BookingRow[];
 }
+const calHref = (p: { month: string; date?: string | null }) => {
+  const q = new URLSearchParams({ month: p.month });
+  if (p.date) q.set('date', p.date);
+  return `/partner/bookings?${q}#calendar`;
+};
 const row = (b: BookingRow) => `${kstWhen(b.starts_at, 'ko')} · ${b.party_size}명 · ${b.traveler_name || '여행자'}`;
 ---
 <BaseLayout title="예약 | YEONON" description="연온 지기 예약" lang="ko" noindex>
@@ -46,6 +65,23 @@ const row = (b: BookingRow) => `${kstWhen(b.starts_at, 'ko')} · ${b.party_size}
       ) : (
         <>
           <p class="mt-2 text-muted">확정 방식은 <a href="/partner/availability" class="font-semibold underline underline-offset-2">가능 시간</a>에서 바꿀 수 있어요. 지금: <b>{jigi.confirm_mode === 'instant' ? '즉시 확정' : '수락 후 확정'}</b></p>
+
+          <div id="calendar" class="scroll-mt-24">
+            <BookingCalendar month={cal.month} today={cal.today} selected={cal.date} counts={dayCounts} hrefFor={calHref} />
+          </div>
+          {cal.date ? (
+            <section class="mt-6" aria-label="고른 날 예약">
+              <div class="flex flex-wrap items-center gap-2">
+                <h2 class="font-bold">{dayTitle(cal.date)} 만남 <span class="font-normal text-muted tabular-nums">{dayRows.length}건</span></h2>
+                <a href={calHref({ month: cal.month })} class="rounded-full border border-border px-3 py-1 text-xs font-semibold hover:border-text">선택 해제 ✕</a>
+              </div>
+              {dayRows.length === 0
+                ? <p class="mt-2 text-sm text-muted">이날은 예약이 없어요.</p>
+                : <div class="mt-3"><DayBookingList bookings={dayRows} /></div>}
+            </section>
+          ) : (
+            <p class="mt-3 text-sm text-muted">날짜를 누르면 그날 예약을 시간순으로 자세히 볼 수 있어요.</p>
+          )}
 
           <h2 class="mt-10 font-bold">새 요청 <span class="font-normal text-muted">· 응답 대기</span></h2>
           <div class="mt-3"><PartnerRequests client:load jigiId={profile.id} initial={pending} /></div>

@@ -1,10 +1,12 @@
 ---
 /**
- * 관리자 예약 달력: 만남 날짜(한국 시간) 기준으로 하루 칸마다 예약 수를 보여 준다.
+ * 예약 달력: 만남 날짜(한국 시간) 기준으로 하루 칸마다 예약 수를 보여 준다.
  *   검은색 = 그날 전체 / 초록 = 확정 / 파랑 = 완료 / 빨강 = 거절·기한 만료·취소 합계 / 노랑 = 응답 대기
- * 칸을 누르면 그날 예약만 아래 목록에 나온다.
+ *   showOpen이면 회색 ○N = 그날 열린 시간(예약 가능한 슬롯) 수
+ * 칸을 누르면 그날을 고른다(같은 칸을 다시 누르면 해제). 고른 날의 자세한 내용은 페이지가 달력 아래에 보여 준다.
+ * 쓰는 곳: /admin/bookings, /partner/bookings, /partner/routes — 계산은 lib/bookingCalendar.ts
  */
-export interface DayCount { total: number; confirmed: number; completed: number; off: number; pending: number }
+import type { DayCount } from '../../lib/bookingCalendar';
 
 interface Props {
   month: string;               // 'YYYY-MM'
@@ -12,9 +14,11 @@ interface Props {
   selected: string | null;     // 'YYYY-MM-DD'
   counts: Record<string, DayCount>;
   hrefFor: (p: { month: string; date?: string | null }) => string;
+  showOpen?: boolean;
+  class?: string;
 }
 
-const { month, today, selected, counts, hrefFor } = Astro.props;
+const { month, today, selected, counts, hrefFor, showOpen = false, class: className } = Astro.props;
 const [y, m] = month.split('-').map(Number);
 const pad = (n: number) => String(n).padStart(2, '0');
 const prev = m === 1 ? `${y - 1}-12` : `${y}-${pad(m - 1)}`;
@@ -29,7 +33,7 @@ while (cells.length % 7) cells.push(null);
 const WEEK = ['일', '월', '화', '수', '목', '금', '토'];
 const monthTotal = Object.values(counts).reduce((n, c) => n + c.total, 0);
 ---
-<section class="card mt-8 p-4 md:p-5" aria-label="예약 달력">
+<section class:list={['card p-4 md:p-5', className ?? 'mt-8']} aria-label="예약 달력">
   <div class="flex flex-wrap items-center justify-between gap-3">
     <div class="flex items-center gap-1">
       <a href={hrefFor({ month: prev })} class="inline-flex size-10 items-center justify-center rounded-full hover:bg-text/5" aria-label="이전 달">‹</a>
@@ -43,6 +47,7 @@ const monthTotal = Object.values(counts).reduce((n, c) => n + c.total, 0);
       <li class="text-[#1A5FD0]">● 완료</li>
       <li class="text-[#B42318]">● 거절·만료·취소</li>
       <li class="text-[#9A6700]">● 응답 대기</li>
+      {showOpen && <li class="text-muted">○ 열린 시간</li>}
     </ul>
   </div>
 
@@ -53,28 +58,31 @@ const monthTotal = Object.values(counts).reduce((n, c) => n + c.total, 0);
     {cells.map((d) => {
       if (!d) return <span class="min-h-16 md:min-h-24" aria-hidden="true"></span>;
       const c = counts[d];
+      const open = showOpen ? (c?.open ?? 0) : 0;
+      const has = !!c && (c.total > 0 || open > 0);
       const day = Number(d.slice(8));
-      const label = c
-        ? `${m}월 ${day}일 예약 ${c.total}건: 확정 ${c.confirmed}, 완료 ${c.completed}, 거절·만료·취소 ${c.off}${c.pending ? `, 응답 대기 ${c.pending}` : ''}`
-        : `${m}월 ${day}일 예약 없음`;
+      const parts = c && c.total > 0
+        ? [`예약 ${c.total}건: 확정 ${c.confirmed}, 완료 ${c.completed}, 거절·만료·취소 ${c.off}`, c.pending ? `응답 대기 ${c.pending}` : '']
+        : ['예약 없음'];
+      if (open) parts.push(`열린 시간 ${open}개`);
+      const label = `${m}월 ${day}일 ${parts.filter(Boolean).join(', ')}`;
       return (
         <a href={hrefFor({ month, date: d === selected ? null : d })} aria-label={label} aria-current={d === selected ? 'date' : undefined}
           class:list={[
-            'flex min-h-16 flex-col rounded-lg border p-1 text-left transition-colors md:min-h-24 md:p-2',
+            'flex min-h-16 min-w-0 flex-col rounded-lg border p-1 text-left transition-colors md:min-h-24 md:p-2',
             d === selected ? 'border-text bg-text/[0.04] ring-1 ring-text' : 'border-border hover:border-text/40',
-            !c && 'bg-bg/40',
+            !has && 'bg-bg/40',
           ]}>
           <span class:list={['text-[11px] tabular-nums md:text-xs', d === today ? 'inline-flex size-5 items-center justify-center self-start rounded-full bg-text font-bold text-white' : 'text-muted']}>{day}</span>
-          {c && (
-            <>
-              <span class="mt-0.5 text-base leading-tight font-extrabold text-text tabular-nums md:text-xl">{c.total}</span>
-              <span class="mt-auto flex flex-wrap gap-x-1.5 text-[11px] leading-tight font-bold tabular-nums md:text-sm">
-                {c.confirmed > 0 && <span class="text-[#15803D]">{c.confirmed}</span>}
-                {c.completed > 0 && <span class="text-[#1A5FD0]">{c.completed}</span>}
-                {c.off > 0 && <span class="text-[#B42318]">{c.off}</span>}
-                {c.pending > 0 && <span class="text-[#9A6700]">{c.pending}</span>}
-              </span>
-            </>
+          {c && c.total > 0 && <span class="mt-0.5 text-base leading-tight font-extrabold text-text tabular-nums md:text-xl">{c.total}</span>}
+          {c && has && (
+            <span class="mt-auto flex flex-wrap gap-x-1.5 text-[11px] leading-tight font-bold tabular-nums md:text-sm">
+              {c.confirmed > 0 && <span class="text-[#15803D]">{c.confirmed}</span>}
+              {c.completed > 0 && <span class="text-[#1A5FD0]">{c.completed}</span>}
+              {c.off > 0 && <span class="text-[#B42318]">{c.off}</span>}
+              {c.pending > 0 && <span class="text-[#9A6700]">{c.pending}</span>}
+              {open > 0 && <span class="font-semibold text-muted">○{open}</span>}
+            </span>
           )}
         </a>
       );
