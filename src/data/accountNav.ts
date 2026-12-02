@@ -33,6 +33,7 @@ export const ADMIN_NAV = [
   { href: '/admin', label: '대시보드' },
   { href: '/admin/users', label: '회원' },
   { href: '/admin/jigi-applications', label: '지기 신청' },
+  { href: '/admin/badges', label: '뱃지' },
   { href: '/admin/routes', label: '루트 검수' },
   { href: '/admin/bookings', label: '예약' },
   { href: '/admin/promotions', label: '할인·예약 규칙' },

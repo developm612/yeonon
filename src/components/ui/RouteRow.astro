@@ -8,6 +8,7 @@
  */
 import Icon from '../Icon.astro';
 import RoutePhoto from './RoutePhoto.astro';
+import BadgeChips from './BadgeChips.astro';
 import type { RouteCardData } from '../../lib/routeCards';
 import { fmtDuration } from '../../lib/course';
 import { kstDate, kstTime } from '../../lib/routes';
@@ -40,6 +41,7 @@ const more = r.slotCount - 1;
       <span class="inline-flex items-center gap-1"><Icon name="clock" class="size-3.5" /><span class="sr-only">Duration</span>{fmtDuration(r.durationMinutes, 'en')}</span>
       <span class="inline-flex min-w-0 items-center gap-1"><Icon name="pin" class="size-3.5 shrink-0" /><span class="sr-only">Area</span><span class="truncate">{r.area}</span></span>
     </p>
+    <BadgeChips badges={r.host.badges} class="mt-1.5" />
     <p class="t-small mt-2">
       {next ? (
         <>

@@ -1,11 +1,12 @@
 /**
  * 공개 루트 카드 목록 (components/ui/RouteCard.astro에 넘길 값) — 첫 화면 루트 피드(loadFeed)와 견본 페이지가 쓴다.
- * 공개(published) 루트만 — 읽기 권한은 DB RLS가 다시 거른다. 지기 이름은 public_jigis(일부만).
+ * 공개(published) 루트만 — 읽기 권한은 DB RLS가 다시 거른다. 지기 이름은 public_jigis(일부만), 대표 뱃지는 public_jigi_badges.
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { areaName } from '../data/routeOptions';
 import { dbError } from './forms';
 import { ROUTE_COLUMNS, type PublicJigi, type RouteRow } from './routes';
+import { loadPublicBadges, type PublicBadge } from './badges';
 
 export interface RouteCardData {
   id: string;
@@ -14,7 +15,8 @@ export interface RouteCardData {
   stops: string[];
   durationMinutes: number;
   area: string;
-  host: { name: string; rating: number | null; reviews: number };
+  /** badges: 지기의 공개 뱃지 (노출 순서대로 — 카드는 앞의 3개만) */
+  host: { name: string; rating: number | null; reviews: number; badges: PublicBadge[] };
   slots: string[];
   slotCount: number;
 }
@@ -35,10 +37,11 @@ export async function loadRouteCards(
 async function cardsFor(supabase: SupabaseClient, routes: RouteRow[]): Promise<RouteCardData[]> {
   const ids = routes.map((r) => r.id);
   if (!ids.length) return [];
-  const [{ data: stops }, { data: slots }, { data: jigis }] = await Promise.all([
+  const [{ data: stops }, { data: slots }, { data: jigis }, badges] = await Promise.all([
     supabase.from('route_stops').select('route_id, order_no, place_name').in('route_id', ids).order('order_no'),
     supabase.from('slots').select('route_id, starts_at').in('route_id', ids).eq('status', 'open').gt('starts_at', new Date().toISOString()).order('starts_at').limit(1000),
     supabase.from('public_jigis').select('*').in('user_id', [...new Set(routes.map((r) => r.jigi_id))]),
+    loadPublicBadges(supabase, routes.map((r) => r.jigi_id)),
   ]);
   const stopNames = new Map<string, string[]>();
   for (const s of stops ?? []) stopNames.set(s.route_id, [...(stopNames.get(s.route_id) ?? []), s.place_name]);
@@ -60,6 +63,7 @@ async function cardsFor(supabase: SupabaseClient, routes: RouteRow[]): Promise<R
         name: h?.display_name ?? 'Jigi',
         rating: h && h.rating_count > 0 && h.rating_avg !== null ? Number(h.rating_avg) : null,
         reviews: h?.rating_count ?? 0,
+        badges: badges.get(r.jigi_id) ?? [],
       },
       slots: times.slice(0, 3),
       slotCount: times.length,

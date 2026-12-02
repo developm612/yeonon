@@ -1,0 +1,47 @@
+---
+/**
+ * 뱃지 심사 증빙 입력 칸 — 기준 항목마다 [충족] 체크 · 점수(배점이 있을 때) · 확인 방법 · 참조 메모.
+ * 신분증 번호·사진 같은 개인정보는 적지 않는다 (메모는 발급이 끝난 뒤 보관 기간이 지나면 자동으로 지워진다).
+ * 칸 이름은 lib/badgeAdmin.ts의 evName과 같다.
+ */
+import { evName, type Criterion, type Evidence } from '../../lib/badgeAdmin';
+
+interface Props {
+  criteria: Criterion[];
+  /** 이미 저장된 증빙 (criterion_id → 증빙) */
+  existing?: Map<string, Evidence>;
+  idPrefix: string;
+}
+const { criteria, existing = new Map(), idPrefix } = Astro.props;
+const input = 'h-9 w-full rounded-lg border border-border bg-surface px-2 text-sm';
+---
+{criteria.length === 0 ? (
+  <p class="text-sm text-muted">이 기준 버전에는 항목이 없어요 — 사유만으로 발급돼요.</p>
+) : (
+  <div class="overflow-x-auto">
+    <table class="w-full min-w-[640px] text-sm">
+      <thead class="text-left text-xs text-muted">
+        <tr><th class="py-1 pr-2 font-semibold">항목</th><th class="w-14 py-1 pr-2 font-semibold">충족</th><th class="w-24 py-1 pr-2 font-semibold">점수</th><th class="w-36 py-1 pr-2 font-semibold">확인 방법</th><th class="py-1 font-semibold">참조 메모 <span class="font-normal">(개인정보 금지)</span></th></tr>
+      </thead>
+      <tbody class="divide-y divide-border">
+        {criteria.map((c) => {
+          const e = existing.get(c.id);
+          const id = `${idPrefix}-${c.criterion_key}`;
+          return (
+            <tr>
+              <td class="py-1.5 pr-2"><label for={`${id}-p`}>{c.name.ko}{c.required && <span class="ml-1 text-xs text-[#B42318]">필수</span>}</label></td>
+              <td class="py-1.5 pr-2"><input id={`${id}-p`} type="checkbox" name={evName(c.criterion_key, 'passed')} value="yes" class="size-[18px]" checked={e?.passed || undefined} /></td>
+              <td class="py-1.5 pr-2">
+                {c.maximum_score != null
+                  ? <span class="flex items-center gap-1"><input type="number" min="0" max={c.maximum_score} name={evName(c.criterion_key, 'score')} value={e?.score ?? ''} class={input} aria-label={`${c.name.ko} 점수`} /><span class="text-xs text-muted">/{c.maximum_score}</span></span>
+                  : <span class="text-xs text-muted">-</span>}
+              </td>
+              <td class="py-1.5 pr-2"><input type="text" maxlength="40" name={evName(c.criterion_key, 'method')} value={e?.method ?? ''} placeholder="예: 대면 확인" class={input} aria-label={`${c.name.ko} 확인 방법`} /></td>
+              <td class="py-1.5"><input type="text" maxlength="200" name={evName(c.criterion_key, 'note')} value={e?.reference_note ?? ''} placeholder={e?.purged_at ? '보관 기간이 지나 지워짐' : ''} class={input} aria-label={`${c.name.ko} 참조 메모`} /></td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  </div>
+)}

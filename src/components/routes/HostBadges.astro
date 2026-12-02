@@ -1,0 +1,60 @@
+---
+/**
+ * 루트 상세 'Your local friend'의 지기 뱃지 전체 (docs/jigi-badges.md). 뱃지를 누르면 시트(BottomSheet)로:
+ *   이름 · 의미 · 발급 기준 · 검증된 내용(자격 언어·전문 분야 등) · 발급일 · 재검토/유효기간.
+ * 공개 뷰(public_jigi_badges)의 값만 쓴다 — 증빙·점수·관리자 메모·개인정보는 없다.
+ * 뱃지는 운영팀 확인 결과를 보여 줄 뿐 추천 순서·안전 보장과는 무관하다.
+ */
+import BottomSheet from '../ui/BottomSheet.astro';
+import { BADGE_CATEGORY, badgeDate, badgeIconHtml, badgeTitle, tr, type PublicBadge } from '../../lib/badges';
+
+interface Props {
+  badges: PublicBadge[];
+  hostName: string;
+}
+const { badges, hostName } = Astro.props;
+const sheetId = (b: PublicBadge) => `badge-${b.code}`;
+---
+{badges.length > 0 && (
+  <div class="mt-5">
+    <h3 class="t-small font-semibold">Badges</h3>
+    <ul class="mt-2 flex flex-wrap gap-2" aria-label={`${hostName}'s badges`}>
+      {badges.map((b) => (
+        <li>
+          <button type="button" data-sheet-open={sheetId(b)}
+            class="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-hairline bg-paper px-3 text-[0.875rem] font-semibold text-ink transition-colors hover:border-ink"
+            aria-haspopup="dialog">
+            <Fragment set:html={badgeIconHtml(b, 'size-4 shrink-0 text-on-blue')} />
+            {badgeTitle(b, 'en')}
+          </button>
+        </li>
+      ))}
+    </ul>
+    {badges.map((b) => (
+      <BottomSheet id={sheetId(b)} title={badgeTitle(b, 'en')}>
+        <div class="flex items-center gap-3">
+          <span class="inline-flex size-12 shrink-0 items-center justify-center rounded-full bg-concrete text-on-blue">
+            <Fragment set:html={badgeIconHtml(b, 'size-6')} />
+          </span>
+          <p class="t-small font-normal text-stone">{BADGE_CATEGORY[b.category]?.en}{b.cohort && ` · Cohort ${b.cohort.replace('기', '')}`}</p>
+        </div>
+        {tr(b.description, 'en') && <p class="t-body mt-4">{tr(b.description, 'en')}</p>}
+        {tr(b.criteria_summary, 'en') && (
+          <>
+            <h3 class="t-small mt-5 font-semibold">How it's earned</h3>
+            <p class="t-small mt-1 font-normal text-stone">{tr(b.criteria_summary, 'en')}</p>
+          </>
+        )}
+        <dl class="t-small mt-5 grid gap-2 font-normal">
+          {b.public_detail && (
+            <div class="flex gap-2"><dt class="w-28 shrink-0 text-stone">{tr(b.public_detail_label, 'en') || 'Verified'}</dt><dd class="font-semibold">{b.public_detail}</dd></div>
+          )}
+          <div class="flex gap-2"><dt class="w-28 shrink-0 text-stone">Issued</dt><dd>{badgeDate(b.issued_at, 'en')}</dd></div>
+          {b.expires_at && <div class="flex gap-2"><dt class="w-28 shrink-0 text-stone">Valid until</dt><dd>{badgeDate(b.expires_at, 'en')}</dd></div>}
+          {b.review_due_at && <div class="flex gap-2"><dt class="w-28 shrink-0 text-stone">Next review</dt><dd>{badgeDate(b.review_due_at, 'en')}</dd></div>}
+        </dl>
+        <p class="t-caption mt-5 font-normal text-stone">Badges are given by the YEONON team after checking. Documents and internal notes are never shown.</p>
+      </BottomSheet>
+    ))}
+  </div>
+)}

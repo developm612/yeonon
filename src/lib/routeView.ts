@@ -7,6 +7,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { loadBookingSettings, type BookingSettings } from './bookings';
 import { dbError } from './forms';
 import { isOnboarded, isTraveler, type Profile } from './profile';
+import { loadPublicBadges, type PublicBadge } from './badges';
 import { loadPublicReviews, type PublicReview } from './reviews';
 import { loadRoute, UUID, type PublicJigi, type RouteRow, type SlotRow, type StopRow } from './routes';
 
@@ -22,6 +23,8 @@ export interface RouteView {
   /** 보는 사람이 이 루트의 지기 (자기 루트는 요청할 수 없다) */
   ownRoute: boolean;
   host: PublicJigi | null;
+  /** 지기의 공개 뱃지 (노출 순서대로) */
+  hostBadges: PublicBadge[];
   slots: SlotRow[];
   reviews: PublicReview[];
   quote: Quote | null;
@@ -45,7 +48,7 @@ export async function loadRouteView(
   const canRequest = isTraveler(profile) && !ownRoute;
   // 시작 N분(설정값) 전까지만 요청할 수 있으므로 그보다 이른 시간은 보여 주지 않는다
   const earliest = new Date(Date.now() + settings.min_lead_minutes * 60_000).toISOString();
-  const [{ data: j }, { data: s }, recRow, q, pend, rv] = await Promise.all([
+  const [{ data: j }, { data: s }, recRow, q, pend, rv, badges] = await Promise.all([
     supabase.from('public_jigis').select('*').eq('user_id', route.jigi_id).maybeSingle(),
     supabase.from('slots').select('id, route_id, starts_at, ends_at, status').eq('route_id', route.id).eq('status', 'open')
       .gt('starts_at', earliest).order('starts_at').limit(200),
@@ -55,6 +58,7 @@ export async function loadRouteView(
     canRequest && !isPreview ? supabase.rpc('booking_quote', { p_route: route.id }) : Promise.resolve({ data: null, error: null }),
     canRequest ? supabase.from('bookings').select('id', { count: 'exact', head: true }).eq('traveler_id', profile!.id).eq('status', 'pending') : Promise.resolve({ count: 0 }),
     withReviews ? loadPublicReviews(supabase, route.jigi_id) : Promise.resolve([] as PublicReview[]),
+    withReviews ? loadPublicBadges(supabase, [route.jigi_id]) : Promise.resolve(new Map<string, PublicBadge[]>()),
   ]);
   dbError(q.error, 'booking quote');
   return {
@@ -64,6 +68,7 @@ export async function loadRouteView(
     canRequest,
     ownRoute,
     host: (j as PublicJigi | null) ?? null,
+    hostBadges: badges.get(route.jigi_id) ?? [],
     slots: (s ?? []) as SlotRow[],
     reviews: rv,
     quote: ((q.data as Quote[] | null) ?? [])[0] ?? null,

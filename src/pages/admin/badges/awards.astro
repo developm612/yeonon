@@ -1,0 +1,383 @@
+---
+/**
+ * 관리자 — 뱃지 발급·회수 (docs/jigi-badges.md).
+ *   위: 발급 — 뱃지를 고르면(?issue=) 그 뱃지의 현재 기준 항목으로 증빙 칸이 열린다. 한 명 또는 여러 명(일괄)에게,
+ *       바로 발급(기준 충족 필요) 또는 심사 대기로 등록. 대상은 지기 신청·승인·정지 회원 (DB가 다시 거른다).
+ *   아래: 발급 목록 — 뱃지·상태·재검토/만료 임박·회원으로 거르고, 줄을 펼치면 증빙(관리자만)·변경 이력·처리
+ *       (승인·반려·일시 중지·재개·회수·재발급·날짜/공개 상세/단계 수정·증빙 저장).
+ * 모든 변경은 DB 함수(admin_issue_badge, admin_set_badge_award)로 — 관리자 확인, 기준 검사, badge_audit_logs 기록.
+ * 증빙 메모에는 신분증 번호·사진 같은 개인정보를 적지 않는다 (발급 종료 후 보관 기간이 지나면 자동 삭제).
+ */
+import BaseLayout from '../../../layouts/BaseLayout.astro';
+import AreaNav from '../../../components/account/AreaNav.astro';
+import Icon from '../../../components/Icon.astro';
+import Notice from '../../../components/account/Notice.astro';
+import BadgeEvidenceFields from '../../../components/admin/BadgeEvidenceFields.astro';
+import { ADMIN_NAV } from '../../../data/accountNav';
+import { JIGI_STATUS } from '../../../data/jigiStatus';
+import { dbError, field, fields, notice } from '../../../lib/forms';
+import { clean } from '../../../scripts/formSafety';
+import { AWARD_STATUS, badgeIconHtml, type AwardStatus, type BadgeType, type I18n } from '../../../lib/badges';
+import { CRITERION_COLUMNS, SKIP_REASON, badgeErrorMessage, dateInput, readDate, readEvidence, type Criterion, type Evidence } from '../../../lib/badgeAdmin';
+import type { JigiStatus } from '../../../lib/profile';
+
+export const prerender = false;
+
+const { supabase, profile: me } = Astro.locals;
+if (!supabase || !me) return Astro.redirect('/login');
+
+interface Def { id: string; code: string; name: I18n; badge_type: BadgeType; icon: string | null; icon_path: string | null; is_active: boolean;
+  current_criteria_version: number; cohort: string | null; public_detail_label: I18n | null; default_validity_days: number | null; review_interval_days: number | null }
+interface Award { id: string; user_id: string; badge_id: string; tier: string | null; status: AwardStatus; criteria_version: number; cohort: string | null;
+  public_detail: string | null; issuance_reason: string; issued_at: string | null; expires_at: string | null; review_due_at: string | null;
+  status_reason: string | null; revoked_at: string | null; revocation_reason: string | null; previous_award_id: string | null; created_at: string;
+  profiles: { display_name: string; email: string | null; jigi_status: JigiStatus } | null }
+interface Log { award_id: string; action: string; detail: Record<string, unknown>; created_at: string }
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const ACTION_LABEL: Record<string, string> = {
+  approve: '승인(발급)', reject: '반려', suspend: '일시 중지', resume: '재개', revoke: '회수', reissue: '재발급', update: '날짜·상세 수정', evidence: '증빙 저장',
+};
+const LOG_LABEL: Record<string, string> = {
+  'award.issue': '발급', 'award.pending': '심사 대기 등록', 'award.approve': '승인', 'award.reject': '반려', 'award.suspend': '일시 중지',
+  'award.resume': '재개', 'award.revoke': '회수', 'award.reissue': '재발급', 'award.update': '수정', 'award.evidence': '증빙 저장', 'award.expire': '만료',
+};
+
+const [{ data: defsData }, { data: settings }] = await Promise.all([
+  supabase.from('badge_definitions').select('id, code, name, badge_type, icon, icon_path, is_active, current_criteria_version, cohort, public_detail_label, default_validity_days, review_interval_days').order('display_order'),
+  supabase.from('badge_settings').select('review_warning_days').maybeSingle(),
+]);
+const defs = (defsData ?? []) as Def[];
+const defOf = new Map(defs.map((d) => [d.id, d]));
+const warnDays = (settings as { review_warning_days: number } | null)?.review_warning_days ?? 30;
+const { data: tierData } = await supabase.from('badge_tiers').select('badge_id, tier_key, rank, name').order('rank');
+const tiersOf = (badgeId: string) => ((tierData ?? []) as { badge_id: string; tier_key: string; name: I18n }[]).filter((t) => t.badge_id === badgeId);
+
+let error: string | null = null;
+if (Astro.request.method === 'POST') {
+  const fd = await Astro.request.formData();
+  const action = field(fd, 'action');
+  const back = new URL(Astro.url);
+  ['notice', 'issued', 'skipped', 'detail'].forEach((k) => back.searchParams.delete(k));
+
+  if (action === 'issue') {
+    const d = defOf.get(field(fd, 'badge'));
+    const users = fields(fd, 'users').filter((u) => UUID.test(u));
+    if (!d) error = '뱃지를 골라 주세요.';
+    else if (!users.length) error = '발급할 회원을 골라 주세요.';
+    else {
+      const { data: crit } = await supabase.from('badge_criteria').select(CRITERION_COLUMNS).eq('badge_id', d.id).eq('criteria_version', d.current_criteria_version).order('position');
+      const { data, error: rpcError } = await supabase.rpc('admin_issue_badge', {
+        p_badge: d.id, p_users: users,
+        p_opts: {
+          status: field(fd, 'status') === 'pending' ? 'pending' : 'active', reason: clean(field(fd, 'reason'), 500),
+          tier: field(fd, 'tier'), cohort: clean(field(fd, 'cohort'), 20), public_detail: clean(field(fd, 'public_detail'), 100),
+          expires_at: readDate(fd, 'expires_at'), review_due_at: readDate(fd, 'review_due_at'),
+          evidence: readEvidence(fd, (crit ?? []) as Criterion[]),
+        },
+      });
+      if (!rpcError) {
+        const r = data as { issued: unknown[]; skipped: { reason: string; detail?: string }[] };
+        back.searchParams.set('issued', String(r.issued.length));
+        const tally: Record<string, number> = {};
+        for (const sk of r.skipped) tally[sk.reason] = (tally[sk.reason] ?? 0) + 1;
+        if (r.skipped.length) back.searchParams.set('skipped', Object.entries(tally).map(([k, n]) => `${k}:${n}`).join(','));
+        const firstDetail = r.skipped.find((sk) => sk.detail)?.detail;
+        if (firstDetail) back.searchParams.set('detail', firstDetail.slice(0, 200));
+        back.searchParams.set('badge', d.id);
+        return Astro.redirect(back.pathname + back.search);
+      }
+      dbError(rpcError, 'admin_issue_badge');
+      error = badgeErrorMessage(rpcError.message);
+    }
+  } else if (action in ACTION_LABEL) {
+    const awardId = field(fd, 'award');
+    if (!UUID.test(awardId)) error = '잘못된 요청이에요.';
+    else {
+      const { data: aw } = await supabase.from('badge_awards').select('badge_id, criteria_version').eq('id', awardId).maybeSingle();
+      const d = aw ? defOf.get(aw.badge_id as string) : undefined;
+      const version = action === 'reissue' ? d?.current_criteria_version : (aw?.criteria_version as number | undefined);
+      const { data: crit } = d ? await supabase.from('badge_criteria').select(CRITERION_COLUMNS).eq('badge_id', d.id).eq('criteria_version', version ?? 0).order('position') : { data: [] };
+      const opts: Record<string, unknown> = { reason: clean(field(fd, 'reason'), 500) };
+      if (['approve', 'reissue', 'evidence'].includes(action)) opts.evidence = readEvidence(fd, (crit ?? []) as Criterion[]);
+      if (['approve', 'reissue', 'update'].includes(action)) {
+        opts.expires_at = readDate(fd, 'expires_at');
+        opts.review_due_at = readDate(fd, 'review_due_at');
+      }
+      if (['reissue', 'update'].includes(action)) {
+        opts.public_detail = clean(field(fd, 'public_detail'), 100);
+        if (field(fd, 'tier')) opts.tier = field(fd, 'tier');
+      }
+      const { data, error: rpcError } = await supabase.rpc('admin_set_badge_award', { p_award: awardId, p_action: action, p_opts: opts });
+      if (!rpcError) {
+        back.searchParams.set('notice', action);
+        back.searchParams.set('open', (data as { award_id: string }).award_id);
+        return Astro.redirect(back.pathname + back.search + `#award-${(data as { award_id: string }).award_id}`);
+      }
+      dbError(rpcError, `admin_set_badge_award ${action}`);
+      error = badgeErrorMessage(rpcError.message);
+      back.searchParams.set('open', awardId);
+    }
+  } else error = '잘못된 요청이에요.';
+}
+
+// ---------- 발급 폼 ----------
+const issueDef = defOf.get(Astro.url.searchParams.get('issue') ?? '');
+const memberQ = clean(Astro.url.searchParams.get('mq') ?? '', 50).replace(/[,()*%\\]/g, '');
+let candidates: { id: string; display_name: string; email: string | null; jigi_status: JigiStatus }[] = [];
+let issueCriteria: Criterion[] = [];
+if (issueDef) {
+  let cq = supabase.from('profiles').select('id, display_name, email, jigi_status').in('jigi_status', ['pending', 'approved', 'suspended'])
+    .eq('status', 'active').neq('id', me.id).order('display_name').limit(200);
+  if (memberQ) cq = cq.or(`email.ilike.%${memberQ}%,display_name.ilike.%${memberQ}%`);
+  const [{ data: cands }, { data: crit }] = await Promise.all([
+    cq,
+    supabase.from('badge_criteria').select(CRITERION_COLUMNS).eq('badge_id', issueDef.id).eq('criteria_version', issueDef.current_criteria_version).order('position'),
+  ]);
+  candidates = (cands ?? []) as typeof candidates;
+  issueCriteria = (crit ?? []) as Criterion[];
+}
+
+// ---------- 발급 목록 ----------
+const fBadge = Astro.url.searchParams.get('badge') ?? '';
+const fStatus = Astro.url.searchParams.get('status') ?? '';
+const fDue = Astro.url.searchParams.get('due') ?? '';
+const fUser = Astro.url.searchParams.get('user') ?? '';
+const q = clean(Astro.url.searchParams.get('q') ?? '', 50).replace(/[,()*%\\]/g, '');
+let userIds: string[] | null = UUID.test(fUser) ? [fUser] : null;
+if (!userIds && q) {
+  const { data: found } = await supabase.from('profiles').select('id').or(`email.ilike.%${q}%,display_name.ilike.%${q}%`).limit(50);
+  userIds = (found ?? []).map((p) => p.id as string);
+}
+let list: Award[] = [];
+if (!userIds || userIds.length) {
+  let aq = supabase.from('badge_awards')
+    .select('*, profiles!badge_awards_user_id_fkey(display_name, email, jigi_status)')
+    .order('created_at', { ascending: false }).limit(150);
+  if (defOf.has(fBadge)) aq = aq.eq('badge_id', fBadge);
+  if (fStatus in AWARD_STATUS) aq = aq.eq('status', fStatus);
+  if (userIds) aq = aq.in('user_id', userIds);
+  const soon = new Date(Date.now() + warnDays * 864e5).toISOString();
+  if (fDue === 'review') aq = aq.eq('status', 'active').lte('review_due_at', soon);
+  if (fDue === 'expiry') aq = aq.in('status', ['active', 'suspended']).lte('expires_at', soon);
+  const { data, error: listError } = await aq;
+  dbError(listError, 'admin list badge awards');
+  list = (data ?? []) as Award[];
+}
+const ids = list.map((a) => a.id);
+const [{ data: evData }, { data: logData }, { data: critData }] = ids.length
+  ? await Promise.all([
+      supabase.from('badge_evidence').select('award_id, criterion_id, passed, score, method, reference_note, checked_at, purged_at').in('award_id', ids),
+      supabase.from('badge_audit_logs').select('award_id, action, detail, created_at').in('award_id', ids).order('created_at', { ascending: false }).limit(1000),
+      supabase.from('badge_criteria').select(CRITERION_COLUMNS).in('badge_id', [...new Set(list.map((a) => a.badge_id))]).order('position'),
+    ])
+  : [{ data: [] }, { data: [] }, { data: [] }];
+const evidenceOf = (awardId: string) => new Map(((evData ?? []) as (Evidence & { award_id: string })[]).filter((e) => e.award_id === awardId).map((e) => [e.criterion_id, e]));
+const logsOf = (awardId: string) => ((logData ?? []) as Log[]).filter((l) => l.award_id === awardId);
+const criteriaFor = (badgeId: string, version: number) => ((critData ?? []) as Criterion[]).filter((c) => c.badge_id === badgeId && c.criteria_version === version);
+
+const issuedN = Astro.url.searchParams.get('issued');
+const skippedRaw = Astro.url.searchParams.get('skipped');
+const skipText = skippedRaw ? skippedRaw.split(',').map((p) => { const [k, n] = p.split(':'); return `${SKIP_REASON[k] ?? k} ${n}명`; }).join(', ') : '';
+const issueNotice = issuedN !== null ? `${issuedN}명에게 처리했어요.${skipText ? ` 건너뜀: ${skipText}.` : ''}${Astro.url.searchParams.get('detail') ? ` (${Astro.url.searchParams.get('detail')})` : ''}` : null;
+const saved = notice(Astro.url, Object.fromEntries(Object.entries(ACTION_LABEL).map(([k, l]) => [k, `${l} 처리했어요. 기록에 남았어요.`])));
+const openId = Astro.url.searchParams.get('open');
+const input = 'h-10 w-full rounded-xl border border-border bg-surface px-3 text-sm';
+const label = 'block text-xs font-semibold text-muted';
+const date = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString('ko-KR', { timeZone: 'Asia/Seoul' }) : '-');
+const statusClass = (s: AwardStatus) => (s === 'active' ? 'bg-jigi-soft text-jigi-strong' : s === 'pending' ? 'bg-brand-soft text-brand' : s === 'suspended' ? 'bg-[#FFF4E0] text-[#8A5A00]' : 'bg-bg text-muted');
+const qs = (patch: Record<string, string>) => {
+  const u = new URL(Astro.url);
+  ['notice', 'issued', 'skipped', 'detail', 'open'].forEach((k) => u.searchParams.delete(k));
+  for (const [k, v] of Object.entries(patch)) (v ? u.searchParams.set(k, v) : u.searchParams.delete(k));
+  return u.pathname + u.search;
+};
+---
+<BaseLayout title="뱃지 발급 | 관리자 | YEONON" description="연온 관리자 뱃지 발급·회수" lang="ko" noindex>
+  <AreaNav items={ADMIN_NAV} label="관리자 메뉴" />
+  <section class="section pt-10! md:pt-14!">
+    <div class="container-page">
+      <a href="/admin/badges" class="text-sm font-semibold text-muted hover:text-text">← 뱃지 종류</a>
+      <h1 class="mt-2 text-3xl font-extrabold">뱃지 발급·회수</h1>
+
+      {issueNotice && <Notice class="mt-6">{issueNotice}</Notice>}
+      {saved && <Notice class="mt-6">{saved}</Notice>}
+      {error && <Notice tone="error" class="mt-6">{error}</Notice>}
+
+      <!-- 발급 -->
+      <div class="card mt-6 p-5">
+        <h2 class="font-bold">발급하기</h2>
+        <form method="get" class="mt-3 flex flex-wrap gap-2">
+          <label class="sr-only" for="iss-badge">뱃지</label>
+          <select id="iss-badge" name="issue" class={`${input} w-auto min-w-56`}>
+            <option value="">뱃지 고르기</option>
+            {defs.map((d) => <option value={d.id} selected={issueDef?.id === d.id || undefined} disabled={!d.is_active || undefined}>{d.name.ko}{d.is_active ? '' : ' (사용 중지)'}</option>)}
+          </select>
+          <label class="sr-only" for="iss-mq">회원 검색</label>
+          <input id="iss-mq" name="mq" value={memberQ} placeholder="회원 이름·이메일 (선택)" class={`${input} w-auto min-w-56`} />
+          <button type="submit" class="h-10 rounded-xl border border-border bg-surface px-4 text-sm font-semibold hover:border-text">발급 폼 열기</button>
+        </form>
+
+        {issueDef && (
+          <form method="post" class="mt-5 space-y-4 border-t border-border pt-5">
+            <input type="hidden" name="action" value="issue" />
+            <input type="hidden" name="badge" value={issueDef.id} />
+            <p class="flex items-center gap-2 font-semibold"><span class="text-jigi-strong"><Fragment set:html={badgeIconHtml(issueDef, 'size-6')} /></span>{issueDef.name.ko} <span class="text-sm font-normal text-muted">· 기준 v{issueDef.current_criteria_version}</span></p>
+
+            <fieldset>
+              <legend class="text-sm font-semibold">받는 회원 <span class="font-normal text-muted">(지기 신청·승인·정지 회원 {candidates.length}명{memberQ && ` · '${memberQ}' 검색`}) — 여러 명 고르면 일괄 발급</span></legend>
+              {candidates.length === 0 ? <p class="mt-2 text-sm text-muted">대상 회원이 없어요.</p> : (
+                <ul class="mt-2 grid max-h-72 gap-1 overflow-y-auto rounded-xl border border-border bg-surface p-2 md:grid-cols-2">
+                  {candidates.map((c) => (
+                    <li><label class="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-bg">
+                      <input type="checkbox" name="users" value={c.id} class="size-4" />
+                      <span class="min-w-0 truncate">{c.display_name || '(이름 없음)'} <span class="text-muted">· {c.email} · {JIGI_STATUS[c.jigi_status].ko}</span></span>
+                    </label></li>
+                  ))}
+                </ul>
+              )}
+            </fieldset>
+
+            <div class="grid gap-3 md:grid-cols-4">
+              <fieldset class="md:col-span-1"><legend class={label}>처리</legend>
+                <label class="mt-1 flex items-center gap-2 text-sm"><input type="radio" name="status" value="active" checked />바로 발급 (기준 충족 필요)</label>
+                <label class="flex items-center gap-2 text-sm"><input type="radio" name="status" value="pending" />심사 대기로 등록</label>
+              </fieldset>
+              {issueDef.badge_type === 'tiered' && (
+                <div><label class={label} for="iss-tier">단계</label>
+                  <select id="iss-tier" name="tier" required class={`${input} mt-1`}>{tiersOf(issueDef.id).map((t) => <option value={t.tier_key}>{t.name.ko}</option>)}</select></div>
+              )}
+              {issueDef.badge_type === 'limited' && (
+                <div><label class={label} for="iss-cohort">기수</label><input id="iss-cohort" name="cohort" value={issueDef.cohort ?? ''} maxlength="20" class={`${input} mt-1`} /></div>
+              )}
+              {issueDef.public_detail_label && (
+                <div><label class={label} for="iss-pd">{issueDef.public_detail_label.ko} (공개)</label><input id="iss-pd" name="public_detail" maxlength="100" placeholder="예: English, Japanese" class={`${input} mt-1`} /></div>
+              )}
+              <div><label class={label} for="iss-exp">만료일 (비우면 {issueDef.default_validity_days ? `${issueDef.default_validity_days}일 뒤` : '없음'})</label><input id="iss-exp" name="expires_at" type="date" class={`${input} mt-1`} /></div>
+              <div><label class={label} for="iss-rev">재검토일 (비우면 {issueDef.review_interval_days ? `${issueDef.review_interval_days}일 뒤` : '없음'})</label><input id="iss-rev" name="review_due_at" type="date" class={`${input} mt-1`} /></div>
+            </div>
+            <div><label class={label} for="iss-reason">발급 사유 (필수 · 기록에 남아요, 공개되지 않아요)</label><input id="iss-reason" name="reason" required maxlength="500" placeholder="예: 12/5 안전교육 이수, 평가 통과" class={`${input} mt-1`} /></div>
+            <div>
+              <p class="text-sm font-semibold">증빙 <span class="font-normal text-muted">(관리자만 볼 수 있어요 · 고른 회원 모두에게 같은 값으로 저장)</span></p>
+              <div class="mt-2"><BadgeEvidenceFields criteria={issueCriteria} idPrefix="iss" /></div>
+            </div>
+            <button type="submit" class="h-10 rounded-xl bg-text px-5 text-sm font-semibold text-white">발급하기</button>
+          </form>
+        )}
+      </div>
+
+      <!-- 목록 -->
+      <form method="get" class="mt-8 flex flex-wrap gap-2" role="search">
+        <label class="sr-only" for="f-badge">뱃지</label>
+        <select id="f-badge" name="badge" class={`${input} w-auto`}><option value="">모든 뱃지</option>{defs.map((d) => <option value={d.id} selected={fBadge === d.id || undefined}>{d.name.ko}</option>)}</select>
+        <label class="sr-only" for="f-status">상태</label>
+        <select id="f-status" name="status" class={`${input} w-auto`}><option value="">모든 상태</option>{(Object.keys(AWARD_STATUS) as AwardStatus[]).map((s) => <option value={s} selected={fStatus === s || undefined}>{AWARD_STATUS[s].ko}</option>)}</select>
+        <label class="sr-only" for="f-due">기한</label>
+        <select id="f-due" name="due" class={`${input} w-auto`}>
+          <option value="">기한 전체</option>
+          <option value="review" selected={fDue === 'review' || undefined}>재검토 {warnDays}일 이내·지남</option>
+          <option value="expiry" selected={fDue === 'expiry' || undefined}>만료 {warnDays}일 이내</option>
+        </select>
+        <label class="sr-only" for="f-q">회원</label>
+        <input id="f-q" name="q" type="search" value={q} placeholder="회원 이름·이메일" class={`${input} w-auto min-w-48 flex-1`} />
+        {fUser && <input type="hidden" name="user" value={fUser} />}
+        <button type="submit" class="h-10 rounded-xl bg-text px-4 text-sm font-semibold text-white">검색</button>
+        {fUser && <a href={qs({ user: '' })} class="inline-flex h-10 items-center px-2 text-sm font-semibold text-muted underline">회원 필터 지우기</a>}
+      </form>
+
+      {list.length === 0 ? (
+        <p class="card mt-4 p-6 text-center text-muted">조건에 맞는 발급이 없어요.</p>
+      ) : (
+        <div class="card mt-4 overflow-hidden">
+          <ul class="divide-y divide-border">
+            {list.map((a) => {
+              const d = defOf.get(a.badge_id);
+              const actions = a.status === 'pending' ? ['approve', 'reject', 'revoke', 'evidence']
+                : a.status === 'active' ? ['suspend', 'revoke', 'update', 'evidence']
+                : a.status === 'suspended' ? ['resume', 'revoke', 'update']
+                : a.status === 'expired' || a.status === 'revoked' ? ['reissue'] : [];
+              const crit = criteriaFor(a.badge_id, a.criteria_version);
+              const ev = evidenceOf(a.id);
+              const tiers = tiersOf(a.badge_id);
+              const totalScore = [...ev.values()].reduce((sum, e) => sum + (e.score ?? 0), 0);
+              return (
+                <li id={`award-${a.id}`} class="scroll-mt-24">
+                  <details class="group" open={a.id === openId || undefined}>
+                    <summary class="flex cursor-pointer list-none items-center gap-3 px-4 py-2.5 text-sm hover:bg-text/[0.03] [&::-webkit-details-marker]:hidden">
+                      {d && <span class="text-jigi-strong"><Fragment set:html={badgeIconHtml(d, 'size-5')} /></span>}
+                      <span class="min-w-0 flex-1">
+                        <span class="block truncate font-semibold">{a.profiles?.display_name || '(탈퇴)'} <span class="font-normal text-muted">· {d?.name.ko}{a.tier && ` · ${tiers.find((t) => t.tier_key === a.tier)?.name.ko ?? a.tier}`}</span></span>
+                        <span class="block truncate text-xs text-muted">{a.profiles?.email} · 발급 {date(a.issued_at)}{a.review_due_at && ` · 재검토 ${date(a.review_due_at)}`}{a.expires_at && ` · 만료 ${date(a.expires_at)}`}</span>
+                      </span>
+                      <span class={`shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold ${statusClass(a.status)}`}>{AWARD_STATUS[a.status].ko}</span>
+                      <Icon name="chevron-right" class="size-4 text-muted transition-transform group-open:rotate-90" />
+                    </summary>
+                    <div class="space-y-4 border-t border-border bg-bg/60 px-4 py-4 md:px-5">
+                      <dl class="grid gap-x-6 gap-y-1 text-sm md:grid-cols-2">
+                        <div><dt class="inline text-muted">발급 사유 </dt><dd class="inline">{a.issuance_reason}</dd></div>
+                        <div><dt class="inline text-muted">기준 버전 </dt><dd class="inline">v{a.criteria_version}{a.cohort && ` · 기수 ${a.cohort}`}</dd></div>
+                        {a.public_detail && <div><dt class="inline text-muted">{d?.public_detail_label?.ko ?? '공개 상세'} </dt><dd class="inline">{a.public_detail}</dd></div>}
+                        {a.status_reason && <div><dt class="inline text-muted">상태 사유 </dt><dd class="inline">{a.status_reason}</dd></div>}
+                        {a.revocation_reason && <div><dt class="inline text-muted">회수 사유 </dt><dd class="inline">{a.revocation_reason} ({date(a.revoked_at)})</dd></div>}
+                        {a.previous_award_id && <div><dt class="inline text-muted">재발급 </dt><dd class="inline">이전 발급 있음</dd></div>}
+                        <div><dt class="inline text-muted">회원 지기 상태 </dt><dd class="inline">{a.profiles ? JIGI_STATUS[a.profiles.jigi_status].ko : '-'} <a href={qs({ user: a.user_id, badge: '', status: '', due: '', q: '' })} class="ml-1 underline">이 회원의 뱃지</a></dd></div>
+                      </dl>
+
+                      {crit.length > 0 && (
+                        <div>
+                          <p class="text-sm font-semibold">증빙 · 점수 <span class="font-normal text-muted">(관리자만){crit.some((c) => c.maximum_score != null) && ` · 합계 ${totalScore}/${crit.reduce((s2, c) => s2 + (c.maximum_score ?? 0), 0)}`}</span></p>
+                          <ul class="mt-1 space-y-0.5 text-sm">
+                            {crit.map((c) => {
+                              const e = ev.get(c.id);
+                              return <li class={e?.passed ? '' : 'text-muted'}>{e?.passed ? '✔' : '·'} {c.name.ko}{c.maximum_score != null && ` ${e?.score ?? '-'}/${c.maximum_score}`}{e?.method && ` · ${e.method}`}{e?.reference_note && ` · ${e.reference_note}`}{e?.purged_at && ' · (메모 보관 기간 지나 삭제)'}{c.required && !e?.passed && <span class="ml-1 text-xs text-[#B42318]">필수 미충족</span>}</li>;
+                            })}
+                          </ul>
+                        </div>
+                      )}
+
+                      {actions.map((act) => (
+                        <form method="post" class="space-y-2 rounded-xl border border-border bg-surface p-3.5">
+                          <input type="hidden" name="action" value={act} />
+                          <input type="hidden" name="award" value={a.id} />
+                          <p class="text-sm font-semibold">{ACTION_LABEL[act]}</p>
+                          {['approve', 'reissue', 'evidence'].includes(act) && (
+                            <BadgeEvidenceFields criteria={act === 'reissue' && d ? criteriaFor(a.badge_id, d.current_criteria_version) : crit} existing={act === 'reissue' ? new Map() : ev} idPrefix={`${act}-${a.id}`} />
+                          )}
+                          {['approve', 'reissue', 'update'].includes(act) && (
+                            <div class="grid gap-2 md:grid-cols-4">
+                              <div><label class={label} for={`${act}-exp-${a.id}`}>만료일</label><input id={`${act}-exp-${a.id}`} name="expires_at" type="date" value={act === 'update' ? dateInput(a.expires_at) : ''} class={`${input} mt-1`} /></div>
+                              <div><label class={label} for={`${act}-rev-${a.id}`}>재검토일</label><input id={`${act}-rev-${a.id}`} name="review_due_at" type="date" value={act === 'update' ? dateInput(a.review_due_at) : ''} class={`${input} mt-1`} /></div>
+                              {act !== 'approve' && d?.public_detail_label && <div><label class={label} for={`${act}-pd-${a.id}`}>{d.public_detail_label.ko}</label><input id={`${act}-pd-${a.id}`} name="public_detail" value={a.public_detail ?? ''} maxlength="100" class={`${input} mt-1`} /></div>}
+                              {act !== 'approve' && d?.badge_type === 'tiered' && <div><label class={label} for={`${act}-tier-${a.id}`}>단계</label><select id={`${act}-tier-${a.id}`} name="tier" class={`${input} mt-1`}>{tiers.map((t) => <option value={t.tier_key} selected={a.tier === t.tier_key || undefined}>{t.name.ko}</option>)}</select></div>}
+                            </div>
+                          )}
+                          {act === 'update' && <p class="text-xs text-muted">날짜를 비우면 그 날짜가 없어져요(무기한).</p>}
+                          {['reject', 'suspend', 'resume', 'revoke', 'reissue', 'approve'].includes(act) && (
+                            <input name="reason" maxlength="500" required={['reject', 'suspend', 'revoke', 'reissue'].includes(act) || undefined}
+                              placeholder={act === 'resume' || act === 'approve' ? '메모 (선택)' : '사유 (필수 · 기록에 남아요)'} class={`${input} block`} aria-label={`${ACTION_LABEL[act]} 사유`} />
+                          )}
+                          <button type="submit" class:list={['h-9 rounded-xl px-4 text-sm font-semibold text-white', act === 'revoke' || act === 'reject' ? 'bg-[#B42318]' : act === 'suspend' ? 'bg-[#8A5A00]' : 'bg-text']}>{ACTION_LABEL[act]}</button>
+                        </form>
+                      ))}
+
+                      {logsOf(a.id).length > 0 && (
+                        <details>
+                          <summary class="cursor-pointer text-sm font-semibold">변경 이력 {logsOf(a.id).length}건</summary>
+                          <ol class="mt-2 space-y-1 text-sm text-muted">
+                            {logsOf(a.id).map((l) => (
+                              <li><span class="tabular-nums">{new Date(l.created_at).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', dateStyle: 'short', timeStyle: 'short' })}</span> · <span class="font-semibold text-text">{LOG_LABEL[l.action] ?? l.action}</span>{typeof l.detail?.reason === 'string' && ` · ${l.detail.reason}`}</li>
+                            ))}
+                          </ol>
+                        </details>
+                      )}
+                    </div>
+                  </details>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+    </div>
+  </section>
+</BaseLayout>

@@ -1,0 +1,45 @@
+---
+/**
+ * 내 지기 뱃지 — 여행자 내 정보(/me, 영문)와 지기 내 정보(/partner/me, 한글).
+ * my_jigi_badges(): 내 것만, 상태(발급·일시 중지·만료)와 공개 여부까지. 점수·증빙·관리자 사유는 없다.
+ * 여행자 화면에서는 "지기 프로필에 보이는 뱃지이며 여행자 이용과 무관"하다고 분명히 적는다.
+ */
+import { AWARD_STATUS, badgeDate, badgeIconHtml, badgeTitle, tr, type MyBadge } from '../../lib/badges';
+
+interface Props {
+  badges: MyBadge[];
+  lang: 'en' | 'ko';
+  class?: string;
+}
+const { badges, lang, class: cls = '' } = Astro.props;
+const ko = lang === 'ko';
+---
+{badges.length > 0 && (
+  <section class={cls} aria-labelledby="my-badges">
+    <h2 id="my-badges" class={ko ? 'text-lg font-bold' : 't-title'}>{ko ? '내 지기 뱃지' : 'Your jigi badges'}</h2>
+    <p class={ko ? 'mt-1 text-sm text-muted' : 't-small mt-1 font-normal text-stone'}>
+      {ko
+        ? '운영팀이 확인 후 발급한 뱃지예요. 승인된 지기일 때 여행자에게 보이는 지기 프로필에 표시돼요.'
+        : 'Given by the YEONON team for your jigi activity. They show on your jigi profile only — they don\'t change anything about using YEONON as a traveler.'}
+    </p>
+    <ul class={ko ? 'mt-3 divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface' : 'mt-4 divide-y divide-hairline overflow-hidden rounded-card border border-hairline bg-paper'}>
+      {badges.map((b) => (
+        <li class="flex items-start gap-3 px-4 py-3">
+          <span class={ko ? 'mt-0.5 text-jigi-strong' : 'mt-0.5 text-on-blue'}><Fragment set:html={badgeIconHtml(b, 'size-5')} /></span>
+          <span class="min-w-0 flex-1">
+            <span class="block font-semibold">{badgeTitle(b, lang)}
+              {b.status !== 'active' && <span class="ml-1.5 rounded-full bg-text/5 px-2 py-0.5 text-xs font-semibold">{AWARD_STATUS[b.status][lang]}</span>}
+              {b.status === 'active' && !b.publicly_visible && <span class="ml-1.5 rounded-full bg-text/5 px-2 py-0.5 text-xs font-semibold">{ko ? '지금은 비공개' : 'Not shown right now'}</span>}
+            </span>
+            {b.public_detail && <span class="block text-sm">{tr(b.public_detail_label, lang) || (ko ? '확인 내용' : 'Verified')}: {b.public_detail}</span>}
+            <span class={ko ? 'block text-sm text-muted' : 't-small block font-normal text-stone'}>
+              {ko ? '발급' : 'Issued'} {badgeDate(b.issued_at, lang)}
+              {b.expires_at && ` · ${ko ? '유효기간' : 'Valid until'} ${badgeDate(b.expires_at, lang)}`}
+              {b.review_due_at && ` · ${ko ? '재검토' : 'Next review'} ${badgeDate(b.review_due_at, lang)}`}
+            </span>
+          </span>
+        </li>
+      ))}
+    </ul>
+  </section>
+)}

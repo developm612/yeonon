@@ -17,6 +17,8 @@ import { WALK_MIN, areaName, languageName, vibeName } from '../../data/routeOpti
 import { courseMinutes, fmtDuration } from '../../lib/course';
 import { kstDate, kstDay, kstTime, type PublicJigi, type RouteRow, type SlotRow, type StopRow } from '../../lib/routes';
 import type { PublicReview } from '../../lib/reviews';
+import type { PublicBadge } from '../../lib/badges';
+import HostBadges from './HostBadges.astro';
 
 interface Props {
   route: RouteRow;
@@ -35,8 +37,10 @@ interface Props {
   barLabel?: string;
   /** 이 지기의 최근 공개 후기 (lib/reviews.ts loadPublicReviews) */
   reviews?: PublicReview[];
+  /** 지기의 공개 뱃지 (누르면 설명 시트) */
+  badges?: PublicBadge[];
 }
-const { route, stops, host, slots, backHref, backLabel, pickForm, picked, price: priceProp, barLabel = 'Pick a time', reviews = [] } = Astro.props;
+const { route, stops, host, slots, backHref, backLabel, pickForm, picked, price: priceProp, barLabel = 'Pick a time', reviews = [], badges = [] } = Astro.props;
 const price = priceProp ?? { list: route.list_price, final: route.list_price, promo: null };
 const monthYear = (iso: string) => new Date(iso).toLocaleDateString('en-US', { timeZone: 'Asia/Seoul', month: 'short', year: 'numeric' });
 const dayLabel = (iso: string) => kstDate(iso, 'en-US', { weekday: 'short', month: 'short', day: 'numeric' });
@@ -105,6 +109,7 @@ const facts = [
       </div>
       {host?.headline && <p class="t-body measure mt-4 font-semibold">{host.headline}</p>}
       {host?.bio && <p class="t-body measure mt-1 text-stone">{host.bio}</p>}
+      <HostBadges badges={badges} hostName={hostName} />
       {host && host.languages.length > 0 && <p class="t-small mt-3 flex items-center gap-2 font-normal text-stone"><Icon name="globe" class="size-4" />Speaks {host.languages.map((l) => languageName(l, 'en')).join(', ')}</p>}
       <p class="t-small mt-2 flex items-center gap-2 font-normal text-stone"><Icon name="lock" class="size-4" />Contact details stay private. You'll chat in YEONON once matched.</p>
     </section>

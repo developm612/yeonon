@@ -5,6 +5,7 @@
  * JSON이 아니면 점수 순서 그대로 + 템플릿 이유("Matches 3 of your interests: …").
  * LLM에는 루트 공개 정보와 취향 조건만 보낸다 (이름·이메일·연락처·국적 없음).
  */
+import { loadPublicBadges, type PublicBadge } from '../badges';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { RECOMMEND, TIMES_OF_DAY } from '../../config/recommend';
 import { interestNames } from '../../data/interests';
@@ -65,6 +66,8 @@ export interface RecommendationCard {
   /** 지기 평점 (후기가 있을 때만) */
   host_rating?: number | null;
   host_reviews?: number;
+  /** 지기의 공개 뱃지 (화면 표시용 — 추천 점수와 무관, 기록에는 없음) */
+  host_badges?: PublicBadge[];
 }
 
 export type FallbackReason = 'no_llm_key' | 'llm_timeout' | 'llm_invalid' | 'llm_refused' | 'llm_error';
@@ -98,6 +101,7 @@ export async function attachRouteVisuals(supabase: SupabaseClient, res: Recommen
     : { data: [], error: null };
   if (e3) console.error('[YEONON] attach host ratings failed:', e3.message);
   const rating = new Map((jigis ?? []).map((j) => [j.user_id as string, j as { rating_avg: number | null; rating_count: number }]));
+  const badges = await loadPublicBadges(supabase, jigiIds);
   const byRoute = new Map((routes ?? []).map((r) => [r.id as string, r as { cover_photo: string | null; jigi_id: string }]));
   const names = new Map<string, string[]>();
   for (const s of stops ?? []) names.set(s.route_id, [...(names.get(s.route_id) ?? []), s.place_name]);
@@ -112,6 +116,7 @@ export async function attachRouteVisuals(supabase: SupabaseClient, res: Recommen
         stop_names: names.get(c.route_id) ?? [],
         host_rating: j && j.rating_count > 0 && j.rating_avg !== null ? Number(j.rating_avg) : null,
         host_reviews: j?.rating_count ?? 0,
+        host_badges: r ? badges.get(r.jigi_id) ?? [] : [],
       };
     }),
   };

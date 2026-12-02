@@ -4,6 +4,8 @@
  * 사진 4:3(없으면 루트 라인 썸네일) → 제목 → AI 추천 이유(인용) → 미니 루트 라인 → 아이콘+값 두 칸 → 지기·평점 → 열린 시간 칩.
  * `A · B · C` 메타 문자열과 가격은 카드에 두지 않는다 (가격은 상세에서).
  */
+import BadgeChips from './BadgeChips.astro';
+import type { PublicBadge } from '../../lib/badges';
 import Icon from '../Icon.astro';
 import RouteLine from './RouteLine.astro';
 import RoutePhoto from './RoutePhoto.astro';
@@ -18,7 +20,7 @@ interface Props {
   stops: string[];
   durationMinutes: number;
   area: string;
-  host?: { name: string; rating?: number | null; reviews?: number };
+  host?: { name: string; rating?: number | null; reviews?: number; badges?: PublicBadge[] };
   /** 일치율 0~100 (추천 결과에서만) */
   match?: number;
   /** 추천 이유 (추천 결과에서만) */
@@ -72,6 +74,7 @@ const more = slotCount - Math.min(chips, slots.length);
         )}
       </p>
     )}
+    {host?.badges && <BadgeChips badges={host.badges} />}
     {slots.length > 0 && (
       <ul class="mt-auto flex flex-wrap gap-1.5 pt-4" aria-label="Open times (KST)">
         {slots.slice(0, chips).map((iso) => (

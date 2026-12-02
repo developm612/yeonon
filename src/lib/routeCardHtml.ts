@@ -5,6 +5,7 @@
  */
 import { photoUrl } from './routePhotos';
 import { ROUTE_THUMB_BG, routeThumbSvg } from './routeThumb';
+import { badgeChipsHtml, type PublicBadge } from './badges';
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
@@ -34,7 +35,7 @@ export interface CardData {
   stops: string[];
   duration: string;
   area: string;
-  host: { name: string; rating: number | null; reviews: number };
+  host: { name: string; rating: number | null; reviews: number; badges?: PublicBadge[] };
   match?: number;
   reason?: string;
   slots: string[];
@@ -82,6 +83,7 @@ export function routeCardHtml(c: CardData): string {
       <span class="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-concrete text-[0.875rem] font-bold" aria-hidden="true">${esc(c.host.name.slice(0, 1))}</span>
       <span class="min-w-0 truncate">${esc(c.host.name)}</span>${rating}
     </p>
+    ${badgeChipsHtml(c.host.badges ?? [], 'en')}
     ${chips}
   </div>
 </article>`;

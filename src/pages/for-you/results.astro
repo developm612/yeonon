@@ -191,7 +191,7 @@ const more = canWiden ? { href: widenHref, label: 'Try other dates' } : { href: 
       stops: c.stop_names ?? [],
       duration: c.duration,
       area: c.area,
-      host: { name: c.jigi_name, rating: c.host_rating ?? null, reviews: c.host_reviews ?? 0 },
+      host: { name: c.jigi_name, rating: c.host_rating ?? null, reviews: c.host_reviews ?? 0, badges: c.host_badges ?? [] },
       match: c.percent,
       reason: c.reason,
       slots: c.slots,

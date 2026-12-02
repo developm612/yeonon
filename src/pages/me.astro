@@ -18,6 +18,8 @@ import { dbError, field, fields, notice } from '../lib/forms';
 import { clean } from '../scripts/formSafety';
 import { JIGI_STATUS } from '../data/jigiStatus';
 import { canUseJigiMode, isAdmin } from '../lib/profile';
+import MyBadges from '../components/account/MyBadges.astro';
+import { loadMyBadges } from '../lib/badges';
 
 export const prerender = false;
 
@@ -55,6 +57,8 @@ if (Astro.request.method === 'POST') {
 }
 
 const saved = notice(Astro.url, { saved: 'Your profile is saved.' });
+// 내 지기 뱃지 (지기 신청·승인 회원만 있을 수 있다) — 여행자 이용 자격과는 별개
+const myBadges = profile.jigi_status === 'not_applied' ? [] : await loadMyBadges(supabase);
 // 지기 메뉴 한 줄 (지기 화면은 한국어 — 성수에서 활동하는 로컬 지기 프로그램)
 const js = profile.jigi_status;
 const jigiRow = isAdmin(profile) ? null
@@ -122,6 +126,8 @@ const check = 'size-[18px] shrink-0 cursor-pointer accent-on-blue';
         <UiButton type="submit" class="w-full sm:w-auto sm:px-10">Save changes</UiButton>
       </div>
     </form>
+
+    <MyBadges badges={myBadges} lang="en" class="mt-12" />
 
     <ul class="mt-12 divide-y divide-hairline overflow-hidden rounded-card border border-hairline bg-paper">
       <li>

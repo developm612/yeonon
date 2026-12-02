@@ -72,6 +72,7 @@ Vercel 어댑터를 쓰므로 `npm run preview`는 지원되지 않는다. 확�
 | `/partner/availability` | 주간 반복 시간·날짜별 예외·확정 방식(수락 후 확정/즉시 확정) → 앞으로 4주 슬롯 자동 생성 |
 | `/admin` | 대시보드(기간: 오늘·7일·30일): 처리 대기 신고·안전 후기, 가입 수, 역할별 회원, 공개 루트, 요청·확정·완료·만료·취소·거절, 수락률·평균 응답 시간, AI 추천 → 요청 전환율, 후기, 대기자 명단 |
 | `/admin/users`, `/admin/jigi-applications`, `/admin/routes` | 회원 관리(보유 권한·지기 상태·계정 정지·메모·지기 활동 정지/복구/권한 회수·지기 상태 기록)·지기 신청 심사(승인/반려 사유·재신청 표시)·루트 검수(공개/수정 요청/비공개) (한글) |
+| `/admin/badges`, `/admin/badges/awards` | 지기 뱃지 종류(이름·기준 버전·단계·노출 순서)·발급(단건·일괄)·심사·중지·회수·재발급·이력 — 뱃지는 권한·추천 점수와 별개인 표시 정보 |
 | `/admin/recommendations` | 추천 로그(조건·결과·모델·지연·대체 여부·클릭·요청), 대체 비율, 임베딩 백필 |
 | `/admin/bookings` | 상태별 예약 현황, 강제 취소(사유 → audit_log), 기한 만료·완료 [지금 처리] |
 | `/admin/promotions` | 할인(할인율·대상·기간·사용 한도·켜고 끄기) + 예약 규칙(응답 기한·대기 요청 수 등) |
@@ -107,6 +108,7 @@ Vercel 어댑터를 쓰므로 `npm run preview`는 지원되지 않는다. 확�
 19. `20261110000019_admin_legal_retention.sql` — 동의 버전(profiles.terms_version·privacy_version), `complete_onboarding()` 새 버전·`accept_legal_update()`, `admin_dashboard_stats()`, `admin_log_export()`, data_retention(보관 기간) + `purge_expired_records()` 매일 크론
 20~25. 루트 사진, 관리자 지정(21, 23에서 삭제), 역할 바꾸기(22, 26에서 삭제), 루트 비공개·삭제, 지기 공개 프로필
 26. `20261202000026_member_roles.sql` — **회원 역할 재설계**: `profiles.roles`(traveler·jigi·admin)·`jigi_status`·`active_mode`, 재신청(열린·승인 신청서 1인 1건), `submit_jigi_application()`·`review_jigi_application()`(반려 사유)·`admin_set_jigi_state()`(정지·복구·회수)·`set_active_mode()`, 자기 루트 요청·추천 금지, 기존 회원 백필 + 확인 목록. **실행 전 [`docs/member-roles.md`](docs/member-roles.md) '배포 순서'** (백업·검증 쿼리, 롤백: `supabase/rollback/`)
+27. `20261203000027_jigi_badges.sql` — **지기 뱃지**: badge_definitions·criteria(버전)·tiers·awards·evidence(관리자만)·audit_logs·settings, 공개 뷰 `public_jigi_badges`, `my_jigi_badges()`, 관리자 발급·회수 함수, 매일 만료·증빙 정리 크론, 이미지 버킷 badge-icons, 초기 뱃지 5종 ([`docs/jigi-badges.md`](docs/jigi-badges.md))
 
 ⚠️ 17~19번은 **새 코드를 배포하기 전에** 실행한다 (새 코드는 profiles의 동의 버전 칸을 읽는다). 19번을 먼저 실행해도 지금 배포된 화면은 그대로 동작한다.
 

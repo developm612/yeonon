@@ -86,7 +86,7 @@ const barLabel = !pickable ? (slots.length ? 'Open times' : 'Details') : 'Pick a
           {isAdmin(profile) && <a href={`/admin/routes?status=${route.status}#route-${route.id}`} class="ml-2 underline underline-offset-4">검수 화면으로</a>}
         </p>
       )}
-      <RouteDetail route={route} stops={view!.stops} host={view!.host} slots={slots} reviews={view!.reviews} backHref={backHref} backLabel={backLabel}
+      <RouteDetail route={route} stops={view!.stops} host={view!.host} badges={view!.hostBadges} slots={slots} reviews={view!.reviews} backHref={backHref} backLabel={backLabel}
         pickForm={pickable ? 'request-form' : undefined} picked={picked} price={price} barLabel={barLabel}>
         <Fragment slot="cta">
           {!isPreview && (

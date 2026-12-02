@@ -9,11 +9,14 @@ import Icon from '../../components/Icon.astro';
 import AppFootnote from '../../components/ui/AppFootnote.astro';
 import { PARTNER_NAV } from '../../data/accountNav';
 import { JIGI_STATUS } from '../../data/jigiStatus';
+import MyBadges from '../../components/account/MyBadges.astro';
+import { loadMyBadges } from '../../lib/badges';
 
 export const prerender = false;
 
 const { profile } = Astro.locals;
 if (!profile) return Astro.redirect('/login?next=/partner/me');
+const myBadges = Astro.locals.supabase ? await loadMyBadges(Astro.locals.supabase) : [];
 const row = 'flex min-h-14 items-center justify-between gap-3 px-4 font-semibold transition-colors hover:bg-text/[0.03]';
 ---
 <BaseLayout title="내 정보 | YEONON" description="연온 지기 내 정보" lang="ko" noindex>
@@ -29,6 +32,8 @@ const row = 'flex min-h-14 items-center justify-between gap-3 px-4 font-semibold
           <span class="mt-1 inline-flex rounded-full bg-jigi-soft px-2 py-0.5 text-xs font-semibold text-jigi-strong">{JIGI_STATUS[profile.jigi_status].ko}</span>
         </span>
       </div>
+
+      <MyBadges badges={myBadges} lang="ko" class="mt-6" />
 
       <ul class="mt-6 divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface">
         <li>
