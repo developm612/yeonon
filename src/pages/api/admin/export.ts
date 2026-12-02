@@ -2,6 +2,7 @@ import type { APIRoute } from 'astro';
 import { EXPORTS, fetchExportRows } from '../../../lib/adminExport';
 import { toCsv } from '../../../lib/csv';
 import { dbError, field } from '../../../lib/forms';
+import { isAdmin } from '../../../lib/profile';
 
 export const prerender = false;
 
@@ -13,7 +14,7 @@ export const prerender = false;
  */
 export const POST: APIRoute = async ({ request, locals }) => {
   const { supabase, profile } = locals;
-  if (!supabase || !profile || profile.role !== 'admin' || profile.status !== 'active') return new Response('Forbidden', { status: 403 });
+  if (!supabase || !profile || !isAdmin(profile)) return new Response('Forbidden', { status: 403 });
 
   const fd = await request.formData();
   const name = field(fd, 'list');

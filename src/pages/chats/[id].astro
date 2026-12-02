@@ -14,6 +14,8 @@ const { supabase, user } = Astro.locals;
 if (!supabase || !user) return Astro.redirect('/login');
 const id = Astro.params.id ?? '';
 const loaded = UUID.test(id) ? await loadConversation(supabase, id) : null;
+// 이 대화에서 내가 지기면 지기 화면의 대화로 (대화마다 참여한 쪽이 정해져 있다)
+if (loaded?.info.my_role === 'jigi') return Astro.redirect(`/partner/messages/${id}`);
 if (!loaded) Astro.response.status = 404;
 ---
 <BaseLayout title={loaded ? `Chat · ${loaded.info.route_title} | YEONON` : 'Chat | YEONON'} description="Your YEONON chat." noindex tabBar={false}>

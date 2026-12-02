@@ -22,7 +22,7 @@ const price = show && v.quote ? { list: v.quote.list_price, final: v.quote.final
 {show && (
   <>
     <div data-cta>
-      <RequestCta viewer={ctaViewer(user, profile, v.canRequest)} routeId={v.route.id} slotCount={v.slots.length}
+      <RequestCta viewer={ctaViewer(user, profile, v.canRequest, v.ownRoute)} routeId={v.route.id} slotCount={v.slots.length}
         pickable={v.slots.length > 0} here={`/routes/${v.route.id}`} hostName={v.host?.display_name ?? 'Your jigi'}
         partyMax={v.route.max_party_size ?? 1} settings={v.settings} freeQuote={v.quote?.final_price === 0}
         pendingCount={v.pendingCount} atLimit={atLimit} />

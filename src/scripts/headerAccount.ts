@@ -12,14 +12,9 @@ if (box) {
     const tpl = (name: string) => box.querySelector<HTMLTemplateElement>(`template[data-tpl="${name}"]`)!.content.cloneNode(true) as DocumentFragment;
     if (s.member) {
       const m = s.member;
-      const frag = tpl(m.role === 'admin' ? 'admin' : 'member');
-      if (m.role !== 'admin') {
-        const jigi = m.role === 'jigi';
-        const avatar = frag.querySelector<HTMLAnchorElement>('[data-avatar]')!;
-        avatar.href = jigi ? '/partner/me' : '/me';
-        avatar.setAttribute('aria-label', jigi ? '내 정보' : 'My account');
-        if (m.initial) frag.querySelector<HTMLElement>('[data-initial]')!.textContent = m.initial;
-      }
+      // 캐시하는 공개 화면은 모두 여행자 화면(피드·루트 상세)이라 내 정보는 /me (지기 내 정보는 지기 화면에서)
+      const frag = tpl(m.admin ? 'admin' : 'member');
+      if (!m.admin && m.initial) frag.querySelector<HTMLElement>('[data-initial]')!.textContent = m.initial;
       box.querySelector('[data-signin]')?.remove();
       box.prepend(frag);
       const { mountHeaderIslands } = await import('./headerIslands');

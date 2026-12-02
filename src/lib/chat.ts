@@ -5,6 +5,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { BookingStatus, Lang } from '../data/bookingOptions';
 import { CHAT } from '../config/chat';
+import { effectiveMode, hasRole } from './profile';
 
 export interface MessageRow {
   id: string;
@@ -110,15 +111,16 @@ export const chatOk = (body: unknown) => json(body);
 export const chatFail = (code: ChatErrorCode, lang: Lang) => json({ error: code, message: CHAT_ERRORS[code][lang] }, CHAT_ERRORS[code].status);
 
 /**
- * 채팅 API 공통 확인: 로그인·온보딩·활성 회원, 여행자 또는 지기 (관리자는 채팅 당사자가 아니다).
+ * 채팅 API 공통 확인: 로그인·온보딩·활성 회원, 여행자 또는 지기 권한 (관리자 전용 계정은 채팅 당사자가 아니다).
+ * 어느 쪽(여행자/지기)으로 참여하는지는 대화마다 DB가 정한다 (chat_role). 오류 문구 언어는 지금 화면 모드.
  * 통과하면 { supabase, userId, lang }, 아니면 바로 돌려줄 Response.
  */
 export function chatMember(locals: App.Locals): { supabase: SupabaseClient; userId: string; lang: Lang } | Response {
   const { user, profile, supabase } = locals;
-  const lang: Lang = profile?.role === 'traveler' ? 'en' : 'ko';
+  const lang: Lang = profile && effectiveMode(profile) === 'jigi' ? 'ko' : 'en';
   if (!user || !supabase || !profile || !profile.terms_agreed_at) return chatFail('sign_in', lang);
   if (profile.status !== 'active') return chatFail('account_inactive', lang);
-  if (profile.role !== 'traveler' && profile.role !== 'jigi') return chatFail('conversation_not_found', lang);
+  if (!hasRole(profile, 'traveler') && !hasRole(profile, 'jigi')) return chatFail('conversation_not_found', lang);
   return { supabase, userId: user.id, lang };
 }
 

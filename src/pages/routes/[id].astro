@@ -24,6 +24,7 @@ import { readInput, toQuery } from '../../lib/recommend/input';
 import { UUID } from '../../lib/routes';
 import { ctaViewer, loadRouteView } from '../../lib/routeView';
 import { isAppOpen } from '../../lib/supabase';
+import { isAdmin } from '../../lib/profile';
 
 export const prerender = false;
 
@@ -82,14 +83,14 @@ const barLabel = !pickable ? (slots.length ? 'Open times' : 'Details') : 'Pick a
         <p lang="ko" class="bg-ink py-3 text-center text-sm font-semibold text-white">
           미리보기 · {ROUTE_STATUS[route.status].label} — 여행자에게는 아직 보이지 않아요.
           {profile?.id === route.jigi_id && <a href="/partner/routes" class="ml-2 underline underline-offset-4">내 루트로</a>}
-          {profile?.role === 'admin' && <a href={`/admin/routes?status=${route.status}#route-${route.id}`} class="ml-2 underline underline-offset-4">검수 화면으로</a>}
+          {isAdmin(profile) && <a href={`/admin/routes?status=${route.status}#route-${route.id}`} class="ml-2 underline underline-offset-4">검수 화면으로</a>}
         </p>
       )}
       <RouteDetail route={route} stops={view!.stops} host={view!.host} slots={slots} reviews={view!.reviews} backHref={backHref} backLabel={backLabel}
         pickForm={pickable ? 'request-form' : undefined} picked={picked} price={price} barLabel={barLabel}>
         <Fragment slot="cta">
           {!isPreview && (
-            <RequestCta viewer={ctaViewer(user, profile, canRequest)} routeId={route.id} slotCount={slots.length} pickable={pickable}
+            <RequestCta viewer={ctaViewer(user, profile, canRequest, view?.ownRoute)} routeId={route.id} slotCount={slots.length} pickable={pickable}
               rec={canRequest ? rec : ''} here={here} hostName={hostName} partyMax={route.max_party_size ?? 1} settings={settings}
               freeQuote={quote?.final_price === 0} pendingCount={pendingCount} atLimit={atLimit} formError={formError} />
           )}

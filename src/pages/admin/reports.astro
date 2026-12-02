@@ -130,16 +130,18 @@ const peopleIds = [...new Set([
   ...[...reports, ...(report ? [report] : [])].flatMap((r) => [r.reporter_id, r.reported_id]),
   ...safety.flatMap((r) => [r.author_id, r.target_id]),
 ].filter(Boolean))] as string[];
-const { data: people } = peopleIds.length ? await supabase.from('profiles').select('id, display_name, role, status').in('id', peopleIds) : { data: [] };
-const personOf = new Map((people ?? []).map((p) => [p.id as string, p as { display_name: string; role: string | null; status: string }]));
+const { data: people } = peopleIds.length ? await supabase.from('profiles').select('id, display_name, roles, status').in('id', peopleIds) : { data: [] };
+const personOf = new Map((people ?? []).map((p) => [p.id as string, p as { display_name: string; roles: string[]; status: string }]));
 const who = (uid: string | null) => {
   if (!uid) return '탈퇴한 회원';
   const p = personOf.get(uid);
   if (!p) return '-';
-  return `${p.display_name || '-'} (${p.role === 'jigi' ? '지기' : p.role === 'traveler' ? '여행자' : p.role ?? '-'}${p.status !== 'active' ? ` · ${p.status === 'suspended' ? '정지됨' : p.status}` : ''})`;
+  // 한 계정이 여행자 + 지기일 수 있다 — 가진 권한을 모두 보여 준다 (이 신고에서 어느 쪽이었는지는 대화의 보낸 쪽 표시로)
+  const roles = [p.roles.includes('traveler') && '여행자', p.roles.includes('jigi') && '지기', p.roles.includes('admin') && '관리자'].filter(Boolean).join('·') || '-';
+  return `${p.display_name || '-'} (${roles}${p.status !== 'active' ? ` · ${p.status === 'suspended' ? '정지됨' : p.status}` : ''})`;
 };
 const reasonKo = (r: string) => REPORT_REASONS.find((x) => x.id === r)?.ko ?? r;
-const reportedRole = report?.reported_id ? personOf.get(report.reported_id)?.role : null;
+const reportedRole = report?.reported_id && personOf.get(report.reported_id)?.roles.includes('jigi') ? 'jigi' : null;
 const notices: Record<string, string> = { safety: '안전 체크 후기를 확인 완료로 바꿨어요. 관리 기록에 남겼어요.', dismiss: '문제없음으로 처리했어요.', warn: '경고 알림을 보냈어요.', suspend: '신고된 회원을 정지했어요. /admin/users에서 해제할 수 있어요.' };
 const done = notices[Astro.url.searchParams.get('notice') ?? ''] ?? null;
 const statusClass = (s: string) => (s === 'open' ? 'bg-[#FFF4D6] text-[#7A5200]' : s === 'dismissed' ? 'bg-text/5 text-muted' : 'bg-[#FDECEC] text-[#8A1C1C]');

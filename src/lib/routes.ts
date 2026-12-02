@@ -83,9 +83,9 @@ export const kstDate = (iso: string, locale: 'ko-KR' | 'en-US', opts: Intl.DateT
 export const kstDay = (iso: string) => new Date(iso).toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' });
 export const kstTime = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit' });
 
-/** 승인되어 활동 중인 지기인지 (루트·가능 시간을 만들 수 있는 사람). DB 함수도 같은 조건을 다시 확인한다 */
-export async function loadApprovedJigi(supabase: SupabaseClient, profile: { id: string; role: string | null; status: string }) {
-  if (profile.role !== 'jigi' || profile.status !== 'active') return null;
+/** 승인되어 활동 중인 지기인지 (루트·가능 시간을 만들 수 있는 사람). DB 함수(is_approved_jigi)도 같은 조건을 다시 확인한다 */
+export async function loadApprovedJigi(supabase: SupabaseClient, profile: { id: string; roles: string[]; jigi_status: string; status: string }) {
+  if (!profile.roles.includes('jigi') || profile.jigi_status !== 'approved' || profile.status !== 'active') return null;
   const { data } = await supabase.from('jigi_profiles').select('user_id, confirm_mode, is_active').eq('user_id', profile.id).maybeSingle();
   return data?.is_active ? (data as { user_id: string; confirm_mode: 'manual' | 'instant'; is_active: true }) : null;
 }

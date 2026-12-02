@@ -126,7 +126,7 @@ const news = landingUrl('empty_feed');
   const slot = document.querySelector<HTMLElement>('[data-my-rows]');
   if (slot) {
     getSession().then(async (s) => {
-      if (s?.member?.role !== 'traveler') return;
+      if (!s?.member?.traveler) return;
       const frag = await getFragment('/fragments/my-rows');
       if (frag) slot.replaceWith(frag);
     });

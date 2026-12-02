@@ -4,7 +4,8 @@
  *   traveler : 인원·메모 → Request this route (스크립트가 없어도 폼 전송으로 동작)
  *   anon     : 시간을 고르고 Sign in to request → 로그인 → 같은 화면(?slot=)
  *   signup   : Finish signing up
- *   other    : 지기·관리자 — 여행자 계정으로 요청한다는 안내
+ *   own      : 내 루트 (지기 본인) — 요청할 수 없다는 안내 + 지기 화면 링크
+ *   other    : 관리자·정지 회원 등 — 회원 계정으로 요청한다는 안내
  * 캐시된 공개 화면은 anon으로 그리고, 로그인한 사람이면 브라우저가 /fragments/route-cta/[id]에서 이 조각을 다시 받아 바꾼다.
  */
 import Notice from '../account/Notice.astro';
@@ -13,7 +14,7 @@ import { BOOKING_NOTE_MAX, fmtMinutes, type BookingSettings } from '../../lib/bo
 import { UUID } from '../../lib/routes';
 
 interface Props {
-  viewer: 'traveler' | 'anon' | 'signup' | 'other';
+  viewer: 'traveler' | 'anon' | 'signup' | 'own' | 'other';
   routeId: string;
   slotCount: number;
   pickable: boolean;
@@ -76,6 +77,10 @@ const path = `/routes/${routeId}`;
   </form>
 ) : viewer === 'signup' ? (
   <UiButton href={`/onboarding?next=${encodeURIComponent(path)}`} full class="mt-5">Finish signing up</UiButton>
+) : viewer === 'own' ? (
+  <p class="t-small mt-5 border-t border-hairline pt-5 font-normal text-stone">
+    This is your route. <a href="/partner/routes" lang="ko" class="font-semibold text-ink underline underline-offset-2">내 루트 관리</a>
+  </p>
 ) : (
-  <p class="t-small mt-5 border-t border-hairline pt-5 font-normal text-stone">Routes are requested from traveler accounts.</p>
+  <p class="t-small mt-5 border-t border-hairline pt-5 font-normal text-stone">Routes are requested from member accounts.</p>
 )}

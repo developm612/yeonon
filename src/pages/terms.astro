@@ -8,6 +8,8 @@
  * 확정되지 않은 사업자 정보(대표자·사업자등록번호·주소·관할 법원 등)는 src/config/legal.ts에 TODO로 모여 있고,
  * 화면에는 "확인 중"으로 보인다. 시행일(버전)을 바꾸면 기존 회원에게 다시 동의를 받는다 (/account/consent).
  * 숫자(응답 기한·대기 요청 수·늦은 취소 기준)는 예약 규칙 기본값(booking_settings)과 같다 — 관리자 화면에서 바꾸면 여기도 고친다.
+ * 2026-12 회원 역할 재설계(docs/member-roles.md)로 가입·역할 조항 문구를 고쳤다. 시행일(LEGAL.termsVersion)은 바꾸지 않았다 —
+ *   재동의를 받을지는 운영 판단 (docs/member-roles.md '남은 일').
  */
 import LegalDoc from '../components/legal/LegalDoc.astro';
 import { LEGAL, legalDate, legalValue } from '../config/legal';
@@ -28,7 +30,7 @@ const b = LEGAL.business;
 
     <h2 id="ko-2">제2조 (용어)</h2>
     <ul>
-      <li>회원: 이 약관에 동의하고 Google 계정으로 가입한 사람. 역할에 따라 여행자·지기·관리자로 나뉩니다.</li>
+      <li>회원: 이 약관에 동의하고 Google 계정으로 가입한 사람. 모든 회원은 여행자로 이용하며, 승인을 받은 회원은 같은 계정으로 지기 활동도 할 수 있습니다. 관리자 권한은 회사만 부여합니다.</li>
       <li>여행자: 지기의 루트를 보고 만남을 요청하는 회원.</li>
       <li>지기: 회사의 심사(신청서·인터뷰·신원 확인)를 거쳐 승인받아 루트와 가능 시간을 올리는 회원.</li>
       <li>관리자: 서비스 운영을 위해 회사가 지정한 사람.</li>
@@ -45,7 +47,7 @@ const b = LEGAL.business;
     <h2 id="ko-4">제4조 (가입 자격과 계정)</h2>
     <ol>
       <li><b>만 18세 이상</b>만 가입할 수 있습니다. 가입할 때 만 18세 이상임을 확인받으며, 사실과 다르면 이용을 제한할 수 있습니다.</li>
-      <li>가입은 Google 계정 로그인으로만 하며, 처음 로그인할 때 역할(여행자 또는 지기)을 고릅니다. 역할은 나중에 직접 바꿀 수 없습니다. 관리자 역할은 회사만 부여합니다.</li>
+      <li>가입은 Google 계정 로그인으로만 하며, 국적·거주 국가와 관계없이 모든 회원은 여행자로 가입합니다. 지기로 활동하려면 가입 후 지기 신청을 하고 회사의 심사(신청서·인터뷰·신원 확인)를 거쳐 승인을 받아야 합니다. 승인된 회원은 같은 계정으로 여행자 화면과 지기 화면을 전환해 이용합니다. 회사는 지기 활동을 정지하거나 지기 권한을 회수할 수 있으며, 이때에도 회원 계정과 여행자 이용은 유지됩니다. 관리자 권한은 회사만 부여합니다.</li>
       <li>회원은 자기 계정을 다른 사람에게 빌려주거나 넘길 수 없고, 계정 관리 책임은 회원에게 있습니다. 계정이 도용된 것 같으면 바로 회사에 알려 주세요.</li>
       <li>표시 이름은 만나는 상대에게 보입니다. 다른 사람을 사칭하거나 불쾌감을 주는 이름은 쓸 수 없습니다.</li>
     </ol>
@@ -169,7 +171,7 @@ const b = LEGAL.business;
 
     <h2 id="en-2">2. Definitions</h2>
     <ul>
-      <li>Member: anyone who agrees to these terms and signs up with a Google account — a traveler, jigi or admin.</li>
+      <li>Member: anyone who agrees to these terms and signs up with a Google account. Every member uses the Service as a traveler; members we approve can also act as a jigi with the same account. Only we can grant the admin role.</li>
       <li>Traveler: a member who browses routes and requests meetups.</li>
       <li>Jigi: a member approved after our review (application, interview and identity check) who posts routes and available times.</li>
       <li>Admin: a person we appoint to run the Service.</li>
@@ -186,7 +188,7 @@ const b = LEGAL.business;
     <h2 id="en-4">4. Eligibility and accounts</h2>
     <ol>
       <li>You must be <b>18 or older</b>. We ask you to confirm this when you sign up and may restrict accounts where it isn't true.</li>
-      <li>You sign up with Google only and choose your role (traveler or jigi) the first time. You can't change your role yourself later. Only we can grant the admin role.</li>
+      <li>You sign up with Google only. Everyone joins as a traveler, whatever your nationality or country of residence. To become a jigi, apply after signing up and pass our review (application, interview and identity check). Approved members switch between the traveler and jigi screens with the same account. We may pause jigi activity or remove jigi access; your account and traveler use stay as they are. Only we can grant the admin role.</li>
       <li>Don't lend or transfer your account. You're responsible for it — tell us right away if you think someone else is using it.</li>
       <li>Your display name is shown to the people you meet. Don't impersonate others or use offensive names.</li>
     </ol>

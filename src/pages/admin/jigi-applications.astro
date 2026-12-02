@@ -1,7 +1,10 @@
 ---
 /**
- * 지기 신청 심사: 상태별 목록, 신청서 전체 보기, 인터뷰/승인/보류/반려 + 신원 확인 체크 + 메모.
- * 변경은 DB 함수 review_jigi_application으로만 한다 (승인 시 지기 프로필 생성, audit_log 기록, 신원 확인 없이는 승인 불가).
+ * 지기 신청 심사: 상태별 목록, 신청서 전체 보기, 인터뷰/승인/보류/반려 + 신원 확인 체크 + 메모 + 반려 사유 (docs/member-roles.md).
+ * 변경은 DB 함수 review_jigi_application으로만 한다 — 승인 시 지기 권한·지기 프로필·상태 기록을 한 번에 맞추고(중복 승인은 아무 일 없음),
+ * audit_log에 남긴다. 신원 확인 없이는 승인 불가, 반려는 사유 필수(신청자에게 보인다), 본인 신청서는 심사 불가.
+ * 승인·반려·회수된 신청서는 메모·신원 확인만 고친다. 승인 후 정지·복구·회수는 회원 화면(/admin/users)에서.
+ * 재신청할 수 있어 한 회원의 신청서가 여러 건일 수 있다 (몇 번째 신청인지 표시).
  * 신청서 하나 = 한 줄. 줄을 누르면 신청서 전체와 심사 폼이 펼쳐진다. 저장 후에는 그 줄을 펼친 채로 돌아온다(?open=).
  */
 import BaseLayout from '../../layouts/BaseLayout.astro';
@@ -11,7 +14,9 @@ import ExportForm from '../../components/admin/ExportForm.astro';
 import Notice from '../../components/account/Notice.astro';
 import { ADMIN_NAV } from '../../data/accountNav';
 import { interestNames } from '../../data/interests';
-import { APPLICATION_STATUS, APPLICATION_STATUSES, type ApplicationStatus } from '../../data/jigiStatus';
+import { APPLICATION_STATUS, APPLICATION_STATUSES, JIGI_STATUS, OPEN_APPLICATION_STATUSES, REVIEWABLE_STATUSES, type ApplicationStatus } from '../../data/jigiStatus';
+import type { JigiStatus } from '../../lib/profile';
+import { queueAnalyticsEvent } from '../../lib/analytics';
 import { dbError, field, notice } from '../../lib/forms';
 import { clean } from '../../scripts/formSafety';
 
@@ -28,6 +33,7 @@ if (Astro.request.method === 'POST') {
   const fd = await Astro.request.formData();
   const id = field(fd, 'id');
   const next = field(fd, 'status');
+  const from = field(fd, 'from');
   if (!UUID.test(id) || !isStatus(next)) error = '잘못된 요청이에요.';
   else {
     const { error: rpcError } = await supabase.rpc('review_jigi_application', {
@@ -35,14 +41,24 @@ if (Astro.request.method === 'POST') {
       p_status: next,
       p_id_verified: field(fd, 'id_verified') === 'yes',
       p_memo: clean(field(fd, 'memo'), 1000),
+      p_reason: clean(field(fd, 'reject_reason'), 500) || null,
     });
     if (!dbError(rpcError, 'review jigi application')) {
+      // GA4: 승인·반려가 실제로 바뀌었을 때만 (관리자 화면에서 보내므로 관리자 세션의 이벤트. 신청자 정보는 보내지 않는다)
+      if (next !== from && next === 'approved') queueAnalyticsEvent(Astro.cookies, Astro.url, 'jigi_application_approved');
+      if (next !== from && next === 'rejected') queueAnalyticsEvent(Astro.cookies, Astro.url, 'jigi_application_rejected');
       const back = new URL(Astro.url);
       back.searchParams.set('notice', 'saved');
       back.searchParams.set('open', id);
       return Astro.redirect(back.pathname + back.search + `#app-${id}`);
     }
-    error = /verified/.test(rpcError!.message) ? '신원 확인을 체크해야 승인할 수 있어요.' : '저장하지 못했어요. 다시 시도해 주세요.';
+    const m = rpcError!.message;
+    error = /verified/.test(m) ? '신원 확인을 체크해야 승인할 수 있어요.'
+      : /reject reason required/.test(m) ? '반려 사유를 적어 주세요. 신청자에게 보여요.'
+      : /application closed/.test(m) ? '이미 승인·반려·회수된 신청서는 상태를 바꿀 수 없어요. 승인 후 정지·회수는 회원 화면에서, 반려 후에는 회원이 다시 신청해요.'
+      : /own application/.test(m) ? '본인 신청서는 심사할 수 없어요.'
+      : /user not active/.test(m) ? '계정이 정지된 회원은 승인할 수 없어요.'
+      : '저장하지 못했어요. 다시 시도해 주세요.';
   }
 }
 
@@ -52,7 +68,7 @@ const current = isStatus(tab) ? tab : 'submitted';
 const [{ data, error: listError }, ...counts] = await Promise.all([
   supabase
     .from('jigi_applications')
-    .select('*, profiles!jigi_applications_user_id_fkey(display_name, email)')
+    .select('*, profiles!jigi_applications_user_id_fkey(display_name, email, jigi_status)')
     .eq('status', current)
     .order('created_at', { ascending: true })
     .limit(100),
@@ -65,6 +81,17 @@ const { data: notes } = apps.length
   ? await supabase.from('jigi_application_notes').select('application_id, memo').in('application_id', apps.map((a) => a.id))
   : { data: [] };
 const memoOf = new Map((notes ?? []).map((n) => [n.application_id as string, n.memo as string]));
+// 몇 번째 신청인지 (재신청 표시) — 같은 회원의 신청서 수와 이 신청서의 순서
+const { data: siblings } = apps.length
+  ? await supabase.from('jigi_applications').select('id, user_id, created_at').in('user_id', [...new Set(apps.map((a) => a.user_id as string))]).order('created_at')
+  : { data: [] };
+const nthOf = new Map<string, number>();
+const seen = new Map<string, number>();
+for (const sib of siblings ?? []) {
+  const n = (seen.get(sib.user_id as string) ?? 0) + 1;
+  seen.set(sib.user_id as string, n);
+  nthOf.set(sib.id as string, n);
+}
 const saved = notice(Astro.url, { saved: '심사 결과를 저장했어요.' });
 const openId = Astro.url.searchParams.get('open');
 const shortDate = (iso: string) => new Date(iso).toLocaleDateString('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric' });
@@ -104,7 +131,7 @@ const date = (iso: string) => new Date(iso).toLocaleString('ko-KR', { timeZone: 
                 <details class="group" open={a.id === openId || undefined}>
                   <summary class="grid cursor-pointer list-none grid-cols-[minmax(0,1fr)_auto_1.25rem] items-center gap-3 px-4 py-2.5 text-sm hover:bg-text/[0.03] md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.6fr)_minmax(0,1.2fr)_5.5rem_4.5rem_1.25rem] [&::-webkit-details-marker]:hidden">
                     <span class="min-w-0">
-                      <span class="block truncate font-semibold">{a.name}</span>
+                      <span class="block truncate font-semibold">{a.name}{(nthOf.get(a.id) ?? 1) > 1 && <span class="ml-1.5 rounded-full bg-brand-soft px-1.5 py-0.5 text-[0.6875rem] font-semibold text-brand">{nthOf.get(a.id)}번째 신청</span>}</span>
                       <span class="block truncate text-xs text-muted md:hidden">{a.phone} · {a.languages.join(', ')}{a.id_verified ? ' · 신원 확인' : ''}</span>
                     </span>
                     <span class="hidden text-muted tabular-nums whitespace-nowrap md:block">{a.phone}</span>
@@ -119,7 +146,7 @@ const date = (iso: string) => new Date(iso).toLocaleString('ko-KR', { timeZone: 
                     <Icon name="chevron-right" class="size-4 text-muted transition-transform group-open:rotate-90" />
                   </summary>
                   <div class="border-t border-border bg-bg/60 px-4 py-4 md:px-5">
-                    <p class="mb-3 text-sm text-muted">{[a.profiles?.display_name, a.profiles?.email, `신청 ${date(a.created_at)}`].filter(Boolean).join(' · ')}</p>
+                    <p class="mb-3 text-sm text-muted">{[a.profiles?.display_name, a.profiles?.email, `신청 ${date(a.created_at)}`, a.profiles?.jigi_status && `회원 지기 상태: ${JIGI_STATUS[a.profiles.jigi_status as JigiStatus].ko}`].filter(Boolean).join(' · ')}</p>
                     <dl class="grid gap-x-6 gap-y-2 text-sm md:grid-cols-2">
                       <div><dt class="inline text-muted">휴대폰 </dt><dd class="inline font-medium">{a.phone}</dd></div>
                       <div><dt class="inline text-muted">나이대 </dt><dd class="inline">{a.age_group}</dd></div>
@@ -131,17 +158,27 @@ const date = (iso: string) => new Date(iso).toLocaleString('ko-KR', { timeZone: 
                       <div><dt class="inline text-muted">알게 된 경로 </dt><dd class="inline">{a.heard_from}{a.referred_by && ` (추천인: ${a.referred_by})`}</dd></div>
                       <div class="md:col-span-2"><dt class="text-muted">자기소개</dt><dd class="mt-0.5 whitespace-pre-line">{a.intro}</dd></div>
                       {a.sample_course && <div class="md:col-span-2"><dt class="text-muted">추천 코스</dt><dd class="mt-0.5 whitespace-pre-line">{a.sample_course}</dd></div>}
+                      {a.reject_reason && <div class="md:col-span-2"><dt class="text-muted">반려 사유 (신청자에게 보임)</dt><dd class="mt-0.5 whitespace-pre-line">{a.reject_reason}</dd></div>}
                       {a.reviewed_at && <div class="md:col-span-2 text-muted">최근 검토 {date(a.reviewed_at)}</div>}
                     </dl>
 
                     <form method="post" class="mt-4 grid gap-3 border-t border-border pt-4 md:grid-cols-[auto_auto_1fr_auto] md:items-end">
                       <input type="hidden" name="id" value={a.id} />
-                      <div>
-                        <label for={`st-${a.id}`} class="block text-sm font-semibold">상태</label>
-                        <select id={`st-${a.id}`} name="status" class="mt-1 h-11 rounded-xl border border-border bg-surface px-3 text-sm">
-                          {APPLICATION_STATUSES.map((s) => <option value={s} selected={s === a.status || undefined}>{APPLICATION_STATUS[s].label}</option>)}
-                        </select>
-                      </div>
+                      <input type="hidden" name="from" value={a.status} />
+                      {OPEN_APPLICATION_STATUSES.includes(a.status) ? (
+                        <div>
+                          <label for={`st-${a.id}`} class="block text-sm font-semibold">상태</label>
+                          <select id={`st-${a.id}`} name="status" class="mt-1 h-11 rounded-xl border border-border bg-surface px-3 text-sm">
+                            {REVIEWABLE_STATUSES.map((s) => <option value={s} selected={s === a.status || undefined}>{APPLICATION_STATUS[s].label}</option>)}
+                          </select>
+                        </div>
+                      ) : (
+                        <div>
+                          <input type="hidden" name="status" value={a.status} />
+                          <p class="text-sm font-semibold">상태</p>
+                          <p class="mt-1 flex h-11 items-center text-sm">{APPLICATION_STATUS[a.status as ApplicationStatus].label} <span class="ml-1 text-xs text-muted">(메모·신원 확인만)</span></p>
+                        </div>
+                      )}
                       <label class="flex h-11 cursor-pointer items-center gap-2 text-sm font-semibold">
                         <input type="checkbox" name="id_verified" value="yes" class="size-[18px] accent-jigi-strong" checked={a.id_verified || undefined} />
                         신원 확인 완료
@@ -151,7 +188,16 @@ const date = (iso: string) => new Date(iso).toLocaleString('ko-KR', { timeZone: 
                         <input id={`memo-${a.id}`} name="memo" type="text" maxlength="1000" value={memoOf.get(a.id) ?? ''} class="mt-1 h-11 w-full rounded-xl border border-border bg-surface px-3 text-sm" />
                       </div>
                       <button type="submit" class="h-11 rounded-xl bg-text px-5 text-sm font-semibold text-white">저장</button>
+                      {OPEN_APPLICATION_STATUSES.includes(a.status) && (
+                        <div class="md:col-span-4">
+                          <label for={`rr-${a.id}`} class="block text-sm font-semibold">반려 사유 <span class="font-normal text-muted">(반려할 때 필수 · 신청자에게 보여요 — 연락처·내부 메모는 적지 마세요)</span></label>
+                          <input id={`rr-${a.id}`} name="reject_reason" type="text" maxlength="500" class="mt-1 h-11 w-full rounded-xl border border-border bg-surface px-3 text-sm" />
+                        </div>
+                      )}
                     </form>
+                    {a.status === 'approved' && (
+                      <p class="mt-3 text-sm text-muted">승인 후 지기 활동 정지·복구·권한 회수는 <a href={`/admin/users?open=${a.user_id}&q=${encodeURIComponent(a.profiles?.email ?? '')}`} class="font-semibold text-text underline underline-offset-2">회원 화면</a>에서 해요.</p>
+                    )}
                   </div>
                 </details>
               </li>

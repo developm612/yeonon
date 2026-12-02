@@ -8,7 +8,7 @@ import BaseLayout from '../../layouts/BaseLayout.astro';
 import Notice from '../../components/account/Notice.astro';
 import { LEGAL, legalDate, needsLegalConsent } from '../../config/legal';
 import { dbError, field } from '../../lib/forms';
-import { homeFor, isOnboarded } from '../../lib/profile';
+import { effectiveMode, homeFor, isAdmin, isOnboarded } from '../../lib/profile';
 import { safeNext } from '../../lib/supabase';
 
 export const prerender = false;
@@ -17,10 +17,10 @@ const { profile, supabase } = Astro.locals;
 if (!profile || !supabase) return Astro.redirect('/login');
 const next = safeNext(Astro.url.searchParams.get('next'), homeFor(profile));
 // 온보딩 전이면 온보딩에서 동의를 받는다. 이미 지금 버전에 동의했으면 돌아간다
-if (!isOnboarded(profile) || profile.role === 'admin') return Astro.redirect(homeFor(profile));
+if (!isOnboarded(profile) || isAdmin(profile)) return Astro.redirect(homeFor(profile));
 if (!needsLegalConsent(profile)) return Astro.redirect(next);
 
-const ko = profile.role === 'jigi';
+const ko = effectiveMode(profile) === 'jigi';
 let error: string | null = null;
 let marketing = profile.marketing_opt_in;
 if (Astro.request.method === 'POST') {

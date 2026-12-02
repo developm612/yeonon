@@ -27,6 +27,8 @@ const id = Astro.params.id ?? '';
 const { data } = UUID.test(id) ? await supabase.from('bookings').select(BOOKING_COLUMNS).eq('id', id).maybeSingle() : { data: null };
 // 관리자도 RLS로 읽을 수 있지만, 이 화면은 그 예약의 지기용이다 (관리자는 /admin/bookings)
 const booking = (data as BookingRow | null)?.jigi_id === profile.id ? (data as BookingRow) : null;
+// 내가 이 예약의 여행자면 여행자 화면으로 (한 계정 = 여행자 + 지기)
+if (!booking && (data as BookingRow | null)?.traveler_id === profile.id) return Astro.redirect(`/bookings/${id}`);
 if (!booking) Astro.response.status = 404;
 
 let reviewError: string | null = null;

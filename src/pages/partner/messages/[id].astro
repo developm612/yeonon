@@ -13,6 +13,8 @@ const { supabase, user } = Astro.locals;
 if (!supabase || !user) return Astro.redirect('/login');
 const id = Astro.params.id ?? '';
 const loaded = UUID.test(id) ? await loadConversation(supabase, id) : null;
+// 이 대화에서 내가 여행자면 여행자 화면의 대화로
+if (loaded?.info.my_role === 'traveler') return Astro.redirect(`/chats/${id}`);
 if (!loaded) Astro.response.status = 404;
 ---
 <BaseLayout title={loaded ? `대화 · ${loaded.info.route_title} | YEONON` : '대화 | YEONON'} description="연온 지기 대화" lang="ko" noindex tabBar={false}>

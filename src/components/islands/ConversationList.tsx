@@ -13,6 +13,8 @@ interface Props {
   userId: string;
   lang: 'en' | 'ko';
   base: '/chats' | '/partner/messages';
+  /** 이 목록 쪽 — 한 계정이 여행자·지기 양쪽 대화를 가질 수 있어 그 쪽 대화만 보여 준다 */
+  side: 'traveler' | 'jigi';
   initial: ConversationListItem[];
 }
 
@@ -25,13 +27,13 @@ function when(iso: string | null, lang: 'en' | 'ko') {
     : d.toLocaleDateString(lang === 'ko' ? 'ko-KR' : 'en-US', { timeZone: 'Asia/Seoul', month: 'short', day: 'numeric' });
 }
 
-export default function ConversationList({ userId, lang, base, initial }: Props) {
+export default function ConversationList({ userId, lang, base, side, initial }: Props) {
   const [items, setItems] = useState(initial);
   const ko = lang === 'ko';
 
   const reload = async (sb: SupabaseClient) => {
     const { data, error } = await sb.rpc('my_conversations');
-    if (!error) setItems((data ?? []) as ConversationListItem[]);
+    if (!error) setItems(((data ?? []) as ConversationListItem[]).filter((c) => c.my_role === side));
   };
 
   useEffect(

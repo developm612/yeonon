@@ -8,11 +8,12 @@ import NotificationBell from '../components/islands/NotificationBell';
 
 export function mountHeaderIslands(
   root: HTMLElement,
-  m: { id: string; role: 'traveler' | 'jigi' | 'admin' },
+  m: { id: string; admin: boolean },
 ) {
-  const lang = m.role === 'traveler' ? 'en' : 'ko';
+  // 공개 화면(여행자 화면)이므로 여행자 쪽 채팅(영문). 관리자는 알림 종만(한글)
+  const lang = m.admin ? 'ko' : 'en';
   const chat = root.querySelector<HTMLElement>('[data-chat-mount]');
-  if (chat) render(h(ChatBadge, { userId: m.id, lang, href: m.role === 'traveler' ? '/chats' : '/partner/messages' }), chat);
+  if (chat) render(h(ChatBadge, { userId: m.id, lang, href: '/chats' }), chat);
   const bell = root.querySelector<HTMLElement>('[data-bell-mount]');
   if (bell) render(h(NotificationBell, { userId: m.id, lang }), bell);
 }

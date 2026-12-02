@@ -9,7 +9,7 @@ import '../styles/global.css';
 import AppTopBar from '../components/ui/AppTopBar.astro';
 import TabBar from '../components/ui/TabBar.astro';
 import Analytics from '../components/Analytics.astro';
-import { inArea } from '../lib/profile';
+import { hasJigiRole, inArea } from '../lib/profile';
 
 interface Props {
   title: string;
@@ -30,9 +30,9 @@ const ogImage = new URL('/images/og-image.png', Astro.site);
 // 여행자 화면(피드 /, 루트 상세, For you, 예약, 채팅, 내 정보)과 디자인 확인 페이지(/dev/ui)는 디자인 시스템 "성수 라인"을 쓴다 (global.css .ui-traveler).
 const path = Astro.url.pathname.replace(/\/$/, '') || '/';
 const travelerUi = path === '/' || /^\/(routes|for-you|bookings|chats|me|dev\/ui)(\/|$)/.test(path);
-// 모바일 하단 탭바 (yeonon-app-first-plan.md 5장): 여행자 화면은 누구에게나, 지기 화면(/partner/*)은 지기 계정에게만 (비로그인 시작 화면엔 없음)
+// 모바일 하단 탭바 (yeonon-app-first-plan.md 5장): 여행자 화면은 누구에게나, 지기 화면(/partner/*)은 지기 권한이 있는 회원에게만 (비로그인 시작 화면·신청 현황엔 없음)
 const me = Astro.locals.profile;
-const tabVariant = travelerUi && !path.startsWith('/dev/') ? 'traveler' : inArea(path, '/partner') && me?.role === 'jigi' ? 'jigi' : null;
+const tabVariant = travelerUi && !path.startsWith('/dev/') ? 'traveler' : inArea(path, '/partner') && hasJigiRole(me) ? 'jigi' : null;
 const showTabs = Boolean(tabVariant) && tabBar;
 ---
 

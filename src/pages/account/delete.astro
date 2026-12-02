@@ -6,13 +6,14 @@
 import BaseLayout from '../../layouts/BaseLayout.astro';
 import Notice from '../../components/account/Notice.astro';
 import { dbError, field } from '../../lib/forms';
-import { homeFor } from '../../lib/profile';
+import { effectiveMode, hasRole, homeFor } from '../../lib/profile';
 import { clearSupabaseCookies } from '../../lib/supabase';
 
 export const prerender = false;
 
 const { profile, supabase } = Astro.locals;
-const ko = profile?.role === 'jigi' || profile?.role === 'admin';
+const admin = hasRole(profile, 'admin');
+const ko = admin || effectiveMode(profile) === 'jigi';
 const t = ko
   ? {
       title: '회원 탈퇴',
@@ -38,7 +39,7 @@ const t = ko
     };
 
 let error: string | null = null;
-if (Astro.request.method === 'POST' && supabase && profile?.role !== 'admin') {
+if (Astro.request.method === 'POST' && supabase && profile && !admin) {
   const fd = await Astro.request.formData();
   if (field(fd, 'confirm') !== 'yes') error = t.needConfirm;
   else {
@@ -58,7 +59,7 @@ if (Astro.request.method === 'POST' && supabase && profile?.role !== 'admin') {
     <div class="container-page max-w-lg!">
       <div class="card p-6 md:p-8">
         <h1 class="text-2xl font-extrabold">{t.title}</h1>
-        {profile?.role === 'admin' ? (
+        {admin ? (
           <Notice class="mt-6">{t.admin}</Notice>
         ) : (
           <form method="post" class="mt-4 space-y-6">

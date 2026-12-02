@@ -93,7 +93,8 @@ export function fmtMinutes(min: number, lang: Lang): string {
 // ---------------------------------------------------------------------
 export const BOOKING_ERRORS = {
   sign_in: { status: 401, en: 'Please sign in again.', ko: '다시 로그인해 주세요.' },
-  travelers_only: { status: 403, en: 'Only traveler accounts can request routes.', ko: '여행자 계정만 요청할 수 있어요.' },
+  travelers_only: { status: 403, en: 'Please finish signing up to request routes.', ko: '가입을 마친 회원만 요청할 수 있어요.' },
+  own_route: { status: 403, en: "This is your own route — you can't request it.", ko: '내 루트는 요청할 수 없어요.' },
   jigi_inactive: { status: 403, en: 'This jigi is not active right now.', ko: '승인되어 활동 중인 지기만 응답할 수 있어요.' },
   invalid_input: { status: 400, en: 'Please check your request and try again.', ko: '입력값을 확인해 주세요.' },
   invalid_party_size: { status: 400, en: 'Choose a group size from 1 to 6.', ko: '인원은 1~6명이에요.' },

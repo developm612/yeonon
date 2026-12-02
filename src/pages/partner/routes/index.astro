@@ -7,6 +7,7 @@
  * 위쪽 달력: 내 루트의 날짜별 예약 수 + 열린 시간 수(○N). ?route=<id>로 루트 하나만 볼 수 있다.
  *   날짜를 누르면(?date=YYYY-MM-DD) 달력 아래에 그날을 루트별로 묶어 열린 시간과 예약을 자세히 보여 준다.
  */
+import { isAdmin } from '../../../lib/profile';
 import BaseLayout from '../../../layouts/BaseLayout.astro';
 import AreaNav from '../../../components/account/AreaNav.astro';
 import JigiOnly from '../../../components/account/JigiOnly.astro';
@@ -159,7 +160,7 @@ const btn = 'inline-flex min-h-10 items-center rounded-full px-4 text-sm font-se
       {error && <Notice tone="error" class="mt-6">{error}</Notice>}
 
       {!jigi ? (
-        <JigiOnly isAdmin={profile.role === 'admin'} />
+        <JigiOnly isAdmin={isAdmin(profile)} />
       ) : routes.length === 0 ? (
         <div class="card mt-8 p-6 text-center md:p-10">
           <p class="text-4xl" aria-hidden="true">🗺️</p>

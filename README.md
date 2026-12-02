@@ -5,8 +5,9 @@
 Astro 5 + Tailwind CSS v4 + Supabase, Vercel 서버 렌더링. 디자인 시스템은 "성수 라인" (`yeonon-traveler-ui-plan.md`).
 
 - 둘러보기(루트 피드·루트 상세)는 로그인 없이, 요청·채팅·루트 작성 같은 **행동을 할 때만 로그인**합니다.
-- 상단 `Travelers | 지기` 탭은 어느 쪽 화면을 볼지 고르는 스위치입니다 (계정 역할은 바꾸지 않음, 마지막 탭을 쿠키 `yeonon_tab`에 기억).
-- 모바일은 역할별 하단 탭바, 데스크톱은 상단 바 메뉴(여행자)·상단 바 아래 얇은 메뉴(지기)를 씁니다.
+- **한 계정 = 여행자 + (승인되면) 지기** ([`docs/member-roles.md`](docs/member-roles.md)). 가입하면 국적과 관계없이 모두 여행자이고, 지기는 가입 후 신청 → 관리자 승인으로 권한이 더해진다.
+- 상단 `Travelers | 지기`는 화면 모드 전환입니다. 승인된 지기는 같은 로그인으로 두 모드를 오가고(마지막 모드를 DB `profiles.active_mode`에 기억), 그 밖의 회원에게 지기 쪽은 '지기 지원하기'·신청 현황입니다. 모드는 권한이 아니며 실제 확인은 DB 함수·RLS가 합니다.
+- 모바일은 모드별 하단 탭바, 데스크톱은 상단 바 메뉴(여행자)·상단 바 아래 얇은 메뉴(지기)를 씁니다.
 
 ## 페이지
 
@@ -18,10 +19,11 @@ Astro 5 + Tailwind CSS v4 + Supabase, Vercel 서버 렌더링. 디자인 시스�
 | `/bookings`, `/bookings/[id]` | 내 예약 / 상세 | 여행자 |
 | `/chats`, `/chats/[id]` | 채팅 목록 / 대화 | 여행자 |
 | `/me` | 내 정보(프로필·알림·로그아웃·탈퇴·약관 링크) | 여행자 |
-| `/partner` | 지기 탭: 비로그인 → 시작 화면, 여행자 계정 → 안내, 신청 전·심사 중 → 신청 상태, 승인 → 새 요청·이번 주 만남 | 필요 없음 (상태별) |
-| `/partner/*` | 지기 앱 (아래 표) · `/partner/me` 지기 내 정보 | 지기 |
+| `/partner` | 지기 쪽: 비로그인 → 시작 화면, 미신청 → 지기 지원하기, 심사 중 → 신청 현황, 반려 → 사유·다시 신청, 정지·종료 → 안내, 승인 → 지기 대시보드(새 요청·이번 주 만남) | 필요 없음 (상태별) |
+| `/partner/apply` | 지기 신청서 (미신청·반려·활동 종료 회원) | 회원 |
+| `/partner/*` | 지기 앱 (아래 표) · `/partner/me` 지기 내 정보 | 지기 권한 |
 | `/admin/*` | 관리자 (아래 표) | 관리자 |
-| `/switch?to=travelers\|jigi` | 상단 탭 전환 (쿠키 기억 후 그 탭 첫 화면으로) | — |
+| `/switch?to=travelers\|jigi` | 모드 전환 (승인된 지기는 DB에 모드 저장, 비회원은 쿠키) 후 그 모드 첫 화면으로 | — |
 | `/privacy`, `/terms` | 개인정보처리방침·이용약관 (앱 쪽이 정본, 랜딩은 링크만) | — |
 | `/404`, `/500` | 없는 주소 / 서버 오류 | — |
 
@@ -50,8 +52,8 @@ Vercel 어댑터를 쓰므로 `npm run preview`는 지원되지 않는다. 확�
 | `/login` | Google 로그인 (`?next=`로 돌아갈 곳 지정, 사이트 안 경로만 허용) |
 | `/auth/google` → `/auth/callback` | Supabase OAuth 시작 / 세션 쿠키 발급 |
 | `/auth/signout` | 로그아웃 (POST) |
-| `/onboarding` | 첫 로그인 후 한 번: 역할(여행자/지기) + 필수 동의(약관·개인정보·만 18세) + 선택 동의(마케팅) |
-| `/account` | 역할별 홈으로 이동 (여행자 `/`, 지기 `/partner`, 관리자 `/admin`) |
+| `/onboarding` | 첫 로그인 후 한 번: 표시 이름 + 필수 동의(약관·개인정보·만 18세) + 선택 동의(마케팅). 역할 선택 없음 — 모두 여행자 |
+| `/account` | 홈으로 이동 (여행자 모드 `/`, 지기 모드 `/partner`, 관리자 `/admin`) |
 | `/account/delete` | 회원 탈퇴 (프로필·지기 신청·지기 프로필 함께 삭제) |
 | `/account/consent` | 약관·개인정보처리방침 다시 동의 — 동의한 시행일이 `src/config/legal.ts`와 다르면 미들웨어가 이리로 보낸다 |
 | `/for-you` → `/for-you/results` | AI 추천 입력(관심사 3~5개·날짜·시간대·인원·언어·분위기·자유 문장) → 결과(Perfect match / Closest matches, 일치율·추천 이유·가능 시간) |
@@ -69,7 +71,7 @@ Vercel 어댑터를 쓰므로 `npm run preview`는 지원되지 않는다. 확�
 | `/partner/routes`, `/partner/routes/new`, `/partner/routes/[id]/edit` | 내 루트 목록·루트 빌더(기본 정보 → 코스 → 미리보기 → 검수 요청). 승인된 지기만 |
 | `/partner/availability` | 주간 반복 시간·날짜별 예외·확정 방식(수락 후 확정/즉시 확정) → 앞으로 4주 슬롯 자동 생성 |
 | `/admin` | 대시보드(기간: 오늘·7일·30일): 처리 대기 신고·안전 후기, 가입 수, 역할별 회원, 공개 루트, 요청·확정·완료·만료·취소·거절, 수락률·평균 응답 시간, AI 추천 → 요청 전환율, 후기, 대기자 명단 |
-| `/admin/users`, `/admin/jigi-applications`, `/admin/routes` | 회원 관리(정지·메모)·지기 신청 심사·루트 검수(공개/수정 요청/비공개) (한글) |
+| `/admin/users`, `/admin/jigi-applications`, `/admin/routes` | 회원 관리(보유 권한·지기 상태·계정 정지·메모·지기 활동 정지/복구/권한 회수·지기 상태 기록)·지기 신청 심사(승인/반려 사유·재신청 표시)·루트 검수(공개/수정 요청/비공개) (한글) |
 | `/admin/recommendations` | 추천 로그(조건·결과·모델·지연·대체 여부·클릭·요청), 대체 비율, 임베딩 백필 |
 | `/admin/bookings` | 상태별 예약 현황, 강제 취소(사유 → audit_log), 기한 만료·완료 [지금 처리] |
 | `/admin/promotions` | 할인(할인율·대상·기간·사용 한도·켜고 끄기) + 예약 규칙(응답 기한·대기 요청 수 등) |
@@ -77,7 +79,7 @@ Vercel 어댑터를 쓰므로 `npm run preview`는 지원되지 않는다. 확�
 | `/admin/waitlist` | 대기자 명단: Google 시트 CSV 가져오기(중복 제거), 같은 이메일 가입 시 자동 연결·얼리 멤버, 초대 보냄 표시·삭제 |
 | `/api/admin/export` | 관리자 목록 CSV 내보내기 (POST, 각 목록 화면의 [CSV 내보내기]). 민감 항목은 체크해야만 포함, 내보낼 때마다 audit_log |
 
-- **접근 규칙** (`src/middleware.ts`): `/`, `/routes/*`, `/partner`(시작 화면)는 로그인 없이 열린다. 그 밖의 회원 영역은 로그인 전 → `/login`, 온보딩 전 → `/onboarding`, 정지 → `/suspended`, 다른 역할의 영역 → 자기 홈. 관리자는 모든 영역에 들어갈 수 있다. 다른 사이트에서 보낸 폼 전송(POST)은 모두 거절한다.
+- **접근 규칙** (`src/middleware.ts`): `/`, `/routes/*`, `/partner`(시작 화면)는 로그인 없이 열린다. 그 밖의 회원 영역은 로그인 전 → `/login`, 온보딩 전 → `/onboarding`, 정지 → `/suspended`, 권한이 없는 영역 → 지기 전용 화면이면 `/partner`(신청 현황), 그 밖은 홈. 여행자 화면은 모든 회원, `/partner/*`는 지기 권한, `/admin`은 관리자 권한 (`src/lib/profile.ts`의 `AREAS`). 관리자는 모든 영역에 들어갈 수 있다. 화면 확인과 별개로 DB 함수·RLS가 다시 막는다. 다른 사이트에서 보낸 폼 전송(POST)은 모두 거절한다.
 - **키 설정**: `.env.example`을 `.env`로 복사해 Supabase 값을 채운다. 값이 비어 있으면 로그인 기능이 꺼지고 상단 바의 Sign in도 보이지 않는다.
 
 ### DB (Supabase)
@@ -103,44 +105,49 @@ Vercel 어댑터를 쓰므로 `npm run preview`는 지원되지 않는다. 확�
 17. `20261110000017_reviews.sql` — review_settings, reviews, `save_review()`·`delete_review()`·`public_jigi_reviews()`·`admin_resolve_safety_review()`, 지기 지표 갱신(`refresh_jigi_metrics()` + 트리거 + 매일 크론), `match_routes()` 품질 점수 연결, 후기 요청 알림 문구
 18. `20261110000018_waitlist.sql` — waitlist_imports, 가입 시 같은 이메일 연결·얼리 멤버 트리거, `admin_import_waitlist()`·초대 표시·삭제
 19. `20261110000019_admin_legal_retention.sql` — 동의 버전(profiles.terms_version·privacy_version), `complete_onboarding()` 새 버전·`accept_legal_update()`, `admin_dashboard_stats()`, `admin_log_export()`, data_retention(보관 기간) + `purge_expired_records()` 매일 크론
+20~25. 루트 사진, 관리자 지정(21, 23에서 삭제), 역할 바꾸기(22, 26에서 삭제), 루트 비공개·삭제, 지기 공개 프로필
+26. `20261202000026_member_roles.sql` — **회원 역할 재설계**: `profiles.roles`(traveler·jigi·admin)·`jigi_status`·`active_mode`, 재신청(열린·승인 신청서 1인 1건), `submit_jigi_application()`·`review_jigi_application()`(반려 사유)·`admin_set_jigi_state()`(정지·복구·회수)·`set_active_mode()`, 자기 루트 요청·추천 금지, 기존 회원 백필 + 확인 목록. **실행 전 [`docs/member-roles.md`](docs/member-roles.md) '배포 순서'** (백업·검증 쿼리, 롤백: `supabase/rollback/`)
 
 ⚠️ 17~19번은 **새 코드를 배포하기 전에** 실행한다 (새 코드는 profiles의 동의 버전 칸을 읽는다). 19번을 먼저 실행해도 지금 배포된 화면은 그대로 동작한다.
 
 추천 테스트용 샘플(선택, 마이그레이션 뒤): `supabase/seed/recommend_sample.sql` → 테스트 후 `supabase/seed/recommend_sample_cleanup.sql`로 한 번에 삭제.
 
-첫 관리자: 관리자 계정으로 한 번 로그인한 뒤 SQL Editor에서 `update public.profiles set role = 'admin' where email = 'yeonon.official2026@gmail.com';`
+첫 관리자: 관리자 계정으로 한 번 로그인한 뒤 SQL Editor에서 `update public.profiles set roles = array['admin'] where email = 'yeonon.official2026@gmail.com';`
+(26번 이후 권한은 `roles` 배열이다. 예전 `role` 칸은 roles에서 자동 계산되며 직접 바꾸면 오류가 난다)
 
 **관리자 지정·해제** (화면 기능 없음 — 마이그레이션 23번에서 없앴다. 필요할 때 SQL Editor에서 한다)
-- 관리자로 쓸 계정은 **관리자용으로 따로 만든 계정**을 쓴다. 지기 계정은 안 된다: 역할 칸이 하나라 지기 활동(루트·열린 시간·예약·채팅)이 모두 멈추고, 자기 루트 승인·자기 신고 처리 같은 이해충돌이 생긴다.
+- 관리자로 쓸 계정은 **관리자용으로 따로 만든 계정**을 쓴다 (`roles = {admin}`만 — 여행자·지기 권한 없이). 지기 계정을 관리자로 쓰지 않는다: 자기 루트 승인·자기 신고 처리 같은 이해충돌이 생긴다 (DB는 본인 신청서 심사·본인 지기 상태 변경을 막는다).
 - 그 사람이 먼저 Google로 한 번 로그인해야 profiles에 줄이 생긴다.
 
-1) 대상 확인 — `role`이 traveler(진행예약 0) 또는 빈 값(가입 전)이고 `status`가 active여야 한다:
+1) 대상 확인 — 지기 권한이 없고(`jigi_status`가 approved·suspended가 아님), 여행자로 진행 중인 예약이 없고, `status`가 active여야 한다:
 ```sql
-select id, email, role, status,
+select id, email, roles, jigi_status, status,
   (select count(*) from public.bookings b
     where b.traveler_id = p.id and b.status in ('pending','confirmed')) as active_bookings
 from public.profiles p where email = '대상@이메일';
 ```
 2) 지정 (+ 기록 — 관리자 활동 기록에 남는다):
 ```sql
-with t as (select id, role from public.profiles where email = '대상@이메일' and status = 'active' and role is distinct from 'jigi' and role is distinct from 'admin')
-, u as (update public.profiles p set role = 'admin' from t where p.id = t.id returning p.id, t.role as from_role)
+with t as (select id, roles from public.profiles where email = '대상@이메일' and status = 'active'
+             and not ('admin' = any(roles)) and jigi_status not in ('approved', 'suspended'))
+, u as (update public.profiles p set roles = array['admin'] from t where p.id = t.id returning p.id, t.roles as from_roles)
 insert into public.audit_log (actor_id, action, target_table, target_id, detail)
-select null, 'user.set_admin', 'profiles', id::text, jsonb_build_object('from', from_role, 'to', 'admin', 'reason', 'SQL로 지정')
+select null, 'user.set_admin', 'profiles', id::text, jsonb_build_object('from', from_roles, 'to', array['admin'], 'reason', 'SQL로 지정')
 from u;
 ```
 결과가 `INSERT 0 1`이면 됐다(`0 0`이면 조건에 안 맞음). 그 사람이 새로고침하면 `/admin`이 열린다.
 
-3) 해제 (가입 전이었다면 `role = null`):
+3) 해제 (가입을 마친 계정이면 여행자로, 가입 전이었다면 빈 권한 `'{}'`):
 ```sql
-with u as (update public.profiles set role = 'traveler' where email = '대상@이메일' and role = 'admin' returning id)
+with u as (update public.profiles set roles = case when terms_agreed_at is null then '{}'::text[] else array['traveler'] end
+             where email = '대상@이메일' and 'admin' = any(roles) returning id, roles)
 insert into public.audit_log (actor_id, action, target_table, target_id, detail)
-select null, 'user.set_admin', 'profiles', id::text, jsonb_build_object('from', 'admin', 'to', 'traveler', 'reason', 'SQL로 해제')
+select null, 'user.set_admin', 'profiles', id::text, jsonb_build_object('from', array['admin'], 'to', roles, 'reason', 'SQL로 해제')
 from u;
 ```
-지금 관리자 목록: `select email, role from public.profiles where role = 'admin';`
+지금 관리자 목록: `select email, roles from public.profiles where 'admin' = any(roles);`
 
-- 모든 테이블 RLS 사용. 역할·상태·동의 시각·심사 결과는 클라이언트가 직접 못 바꾸고 위 DB 함수로만 바뀐다 (함수가 권한 확인 + audit_log 기록).
+- 모든 테이블 RLS 사용. 권한(roles)·지기 상태·화면 모드·계정 상태·동의 시각·심사 결과는 클라이언트가 직접 못 바꾸고 위 DB 함수로만 바뀐다 (함수가 권한 확인 + audit_log·지기 상태 기록). 지기 권한과 지기 상태는 DB 제약(`profiles_jigi_role_matches_status`)으로 어긋날 수 없다.
 - 지기 휴대폰 번호는 본인과 관리자만 볼 수 있다. 심사 메모·회원 메모는 관리자만 볼 수 있도록 별도 테이블에 둔다.
 - 루트·정류장·가능 시간·슬롯도 DB 함수로만 쓴다. 공개·비공개 루트를 고치면 작성 중으로 돌아가 다시 검수를 받는다. 슬롯은 공개 루트마다 가능 시간 안에서 루트 소요 시간 간격으로 만들어지고(한국 시간), 요청·확정된 슬롯은 가능 시간을 바꿔도 남는다.
 - 취향 id 목록은 `src/data/interests.ts` 한 곳에서 관리한다 (여행자 관심사·지기 취향·루트 태그 공용). DB의 `valid_interest_tags()`와 같아야 한다.

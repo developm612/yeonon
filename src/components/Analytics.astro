@@ -5,11 +5,28 @@
  * - 이 사이트는 페이지를 옮길 때마다 새로 불러오는 방식(MPA, ClientRouter 없음)이라 page_view는 config가 페이지마다 한 번 보낸다.
  *   그래서 page_view를 따로 보내지 않는다 (중복 방지).
  * - 서버가 예약한 완료 이벤트(lib/analytics.ts 쿠키)를 꺼내 한 번 보내고 쿠키를 지운다.
+ * - 회원이면 사용자 속성(user_properties)을 함께 보낸다 (docs/member-roles.md 'Analytics'):
+ *     active_mode          지금 화면 모드 (traveler / jigi) — 보고 있는 화면 기준
+ *     has_jigi_permission  지기로 활동할 수 있는지 ('true' / 'false')
+ *     jigi_status          지기 상태 (not_applied · pending · approved · rejected · suspended · withdrawn)
+ *   이름·이메일·신청서 내용 같은 개인 식별 정보는 보내지 않는다. 캐시하는 공개 화면·관리자는 보내지 않는다.
  */
 import { GA_EVENT_COOKIE, GA_HOSTNAME, GA_MEASUREMENT_ID } from '../config/analytics';
+import { canUseJigiMode, hasJigiRole, inArea, isAdmin, isOnboarded } from '../lib/profile';
+
+const me = Astro.locals.profile;
+const path = Astro.url.pathname.replace(/\/$/, '') || '/';
+const userProps =
+  me && me.status === 'active' && isOnboarded(me) && !isAdmin(me)
+    ? {
+        active_mode: inArea(path, '/partner') && hasJigiRole(me) ? 'jigi' : 'traveler',
+        has_jigi_permission: String(canUseJigiMode(me)),
+        jigi_status: me.jigi_status,
+      }
+    : null;
 ---
 
-<script is:inline define:vars={{ gaId: GA_MEASUREMENT_ID, gaHost: GA_HOSTNAME, gaCookie: GA_EVENT_COOKIE }}>
+<script is:inline define:vars={{ gaId: GA_MEASUREMENT_ID, gaHost: GA_HOSTNAME, gaCookie: GA_EVENT_COOKIE, userProps }}>
   (function () {
     // 로그인 code가 붙은 주소는 head의 안전장치가 곧바로 /auth/callback으로 옮긴다 — 그 사이에는 보내지 않는다
     if (new URLSearchParams(location.search).has('code') && location.pathname !== '/auth/callback') return;
@@ -38,6 +55,7 @@ import { GA_EVENT_COOKIE, GA_HOSTNAME, GA_MEASUREMENT_ID } from '../config/analy
       window.dataLayer.push(arguments);
     };
     window.gtag('js', new Date());
+    if (userProps) window.gtag('set', 'user_properties', userProps);
     window.gtag('config', gaId);
     pending.forEach(function (e) {
       if (e && typeof e.n === 'string') window.gtag('event', e.n, e.p || {});

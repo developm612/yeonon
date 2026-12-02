@@ -1,5 +1,5 @@
 import type { APIRoute } from 'astro';
-import { isOnboarded } from '../../lib/profile';
+import { isAdmin, isOnboarded, isTraveler } from '../../lib/profile';
 import { RateLimitedError, attachRouteVisuals, recommend } from '../../lib/recommend/engine';
 import { readInput, validateInput } from '../../lib/recommend/input';
 
@@ -16,7 +16,7 @@ const json = (body: unknown, status = 200) =>
 export const POST: APIRoute = async ({ request, locals }) => {
   const { user, profile, supabase } = locals;
   if (!user || !supabase) return json({ error: 'sign_in' }, 401);
-  if (!profile || profile.status !== 'active' || !isOnboarded(profile) || !['traveler', 'admin'].includes(profile.role ?? '')) {
+  if (!profile || profile.status !== 'active' || !isOnboarded(profile) || !(isTraveler(profile) || isAdmin(profile))) {
     return json({ error: 'travelers_only' }, 403);
   }
 

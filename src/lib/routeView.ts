@@ -6,7 +6,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { loadBookingSettings, type BookingSettings } from './bookings';
 import { dbError } from './forms';
-import { isOnboarded, type Profile } from './profile';
+import { isOnboarded, isTraveler, type Profile } from './profile';
 import { loadPublicReviews, type PublicReview } from './reviews';
 import { loadRoute, UUID, type PublicJigi, type RouteRow, type SlotRow, type StopRow } from './routes';
 
@@ -19,6 +19,8 @@ export interface RouteView {
   isPreview: boolean;
   /** 요청할 수 있는 사람: 가입을 마친 활동 여행자 */
   canRequest: boolean;
+  /** 보는 사람이 이 루트의 지기 (자기 루트는 요청할 수 없다) */
+  ownRoute: boolean;
   host: PublicJigi | null;
   slots: SlotRow[];
   reviews: PublicReview[];
@@ -38,7 +40,9 @@ export async function loadRouteView(
   if (!loaded) return null;
   const { route } = loaded;
   const isPreview = route.status !== 'published';
-  const canRequest = Boolean(profile && profile.role === 'traveler' && isOnboarded(profile) && profile.status === 'active');
+  // 여행자 권한(모든 일반 회원)이면 요청할 수 있다. 단 자기 루트는 안 된다 (DB request_booking도 own_route로 막는다)
+  const ownRoute = Boolean(profile && route.jigi_id === profile.id);
+  const canRequest = isTraveler(profile) && !ownRoute;
   // 시작 N분(설정값) 전까지만 요청할 수 있으므로 그보다 이른 시간은 보여 주지 않는다
   const earliest = new Date(Date.now() + settings.min_lead_minutes * 60_000).toISOString();
   const [{ data: j }, { data: s }, recRow, q, pend, rv] = await Promise.all([
@@ -58,6 +62,7 @@ export async function loadRouteView(
     settings,
     isPreview,
     canRequest,
+    ownRoute,
     host: (j as PublicJigi | null) ?? null,
     slots: (s ?? []) as SlotRow[],
     reviews: rv,
@@ -68,8 +73,9 @@ export async function loadRouteView(
 }
 
 /** 보는 사람에 따른 요청 영역 (components/routes/RequestCta.astro) */
-export function ctaViewer(user: unknown, profile: Profile | null, canRequest: boolean): 'traveler' | 'anon' | 'signup' | 'other' {
+export function ctaViewer(user: unknown, profile: Profile | null, canRequest: boolean, ownRoute = false): 'traveler' | 'anon' | 'signup' | 'own' | 'other' {
   if (canRequest) return 'traveler';
+  if (ownRoute) return 'own';
   if (!user) return 'anon';
   if (profile && !isOnboarded(profile)) return 'signup';
   return 'other';

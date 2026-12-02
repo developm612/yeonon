@@ -5,12 +5,13 @@ import { bookingErrorCode } from '../../../lib/bookings';
 import { mailBookingNotifications } from '../../../lib/mail';
 import { redactContacts } from '../../../lib/recommend/input';
 import { UUID } from '../../../lib/routes';
+import { hasJigiRole } from '../../../lib/profile';
 
 export const prerender = false;
 
 /**
  * 지기의 수락/거절. 본문: { booking_id, accept: true|false, reason?(거절 사유 코드), detail?(기타일 때) }
- * 그 예약의 지기인지·기한 안인지는 respond_booking()이 확인한다. 오류 문구는 한국어.
+ * 그 예약의 지기인지·승인된 지기인지(정지·심사 중이면 거절)·기한 안인지는 respond_booking()이 확인한다. 오류 문구는 한국어.
  */
 export const POST: APIRoute = async (ctx) => {
   const started = new Date();
@@ -19,7 +20,7 @@ export const POST: APIRoute = async (ctx) => {
   if (denied) return denied;
   if (!req) return bookingFail(req, 'invalid_input', 'ko');
   const supabase = ctx.locals.supabase!;
-  if (ctx.locals.profile!.role !== 'jigi') return bookingFail(req, 'jigi_inactive', 'ko');
+  if (!hasJigiRole(ctx.locals.profile)) return bookingFail(req, 'jigi_inactive', 'ko');
 
   const id = str(req.body.booking_id);
   const accept = str(req.body.accept) === 'true';

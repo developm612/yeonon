@@ -29,7 +29,7 @@ const period = PERIODS.find((p) => String(p.days) === Astro.url.searchParams.get
 interface Stats {
   signups_today: number;
   signups_7d: number;
-  members: { total: number; traveler: number; jigi: number; jigi_approved: number; admin: number; not_onboarded: number; suspended: number; early_member: number };
+  members: { total: number; traveler: number; jigi: number; jigi_approved: number; jigi_pending?: number; jigi_suspended?: number; admin: number; not_onboarded: number; suspended: number; early_member: number };
   published_routes: number;
   bookings: {
     requested: number; confirmed: number; completed: number; expired: number; cancelled: number; declined: number; late_cancels: number;
@@ -67,8 +67,10 @@ const memberTiles: Tile[] = st
   ? [
       { label: '오늘 가입', value: st.signups_today },
       { label: '최근 7일 가입', value: st.signups_7d },
-      { label: '여행자', value: st.members.traveler, href: '/admin/users?role=traveler' },
-      { label: '지기', value: st.members.jigi, href: '/admin/users?role=jigi', hint: `승인·활동 중 ${st.members.jigi_approved}` },
+      // 한 계정이 여행자 + 지기일 수 있어 두 수는 겹친다 (docs/member-roles.md)
+      { label: '여행자 권한', value: st.members.traveler, href: '/admin/users?role=traveler' },
+      { label: '지기 권한', value: st.members.jigi, href: '/admin/users?role=jigi', hint: `활동 중 ${st.members.jigi_approved}${st.members.jigi_suspended ? ` · 정지 ${st.members.jigi_suspended}` : ''}` },
+      { label: '지기 심사 중', value: st.members.jigi_pending ?? '-', href: '/admin/jigi-applications' },
       { label: '관리자', value: st.members.admin, href: '/admin/users?role=admin' },
       { label: '온보딩 전', value: st.members.not_onboarded, href: '/admin/users?role=none' },
       { label: '정지', value: st.members.suspended, href: '/admin/users?status=suspended' },

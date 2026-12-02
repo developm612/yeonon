@@ -31,21 +31,22 @@ const SEARCH = /[,()*%\\]/g;
 export const EXPORTS: Record<string, ExportList> = {
   users: {
     label: '회원',
-    filters: ['q', 'role', 'status'],
+    filters: ['q', 'role', 'status', 'jigi'],
     columns: [
-      col('id', 'id'), col('표시 이름', 'display_name'), col('이메일', 'email', true), col('역할', 'role'), col('상태', 'status'),
+      col('id', 'id'), col('표시 이름', 'display_name'), col('이메일', 'email', true), col('권한', 'roles'), col('지기 상태', 'jigi_status'), col('상태', 'status'),
       col('국적', 'nationality'), col('언어', 'languages'), col('관심사', 'interests'), col('얼리 멤버', 'early_member'),
       col('마케팅 수신', 'marketing_opt_in'), col('약관 버전', 'terms_version'), col('방침 버전', 'privacy_version'),
       col('약관 동의 시각', 'terms_agreed_at'), col('가입 시각', 'created_at'),
     ],
     fetch: (sb, f, from, to) => {
       let q = sb.from('profiles')
-        .select('id, display_name, email, role, status, nationality, languages, interests, early_member, marketing_opt_in, terms_version, privacy_version, terms_agreed_at, created_at')
+        .select('id, display_name, email, roles, jigi_status, status, nationality, languages, interests, early_member, marketing_opt_in, terms_version, privacy_version, terms_agreed_at, created_at')
         .order('created_at', { ascending: false }).range(from, to);
       const s = (f.q ?? '').replace(SEARCH, '').slice(0, 50);
       if (s) q = q.or(`email.ilike.%${s}%,display_name.ilike.%${s}%`);
-      if (f.role === 'none') q = q.is('role', null);
-      else if (['traveler', 'jigi', 'admin'].includes(f.role)) q = q.eq('role', f.role);
+      if (f.role === 'none') q = q.is('terms_agreed_at', null).not('roles', 'cs', '{admin}');
+      else if (['traveler', 'jigi', 'admin'].includes(f.role)) q = q.contains('roles', [f.role]);
+      if (['not_applied', 'pending', 'approved', 'rejected', 'suspended', 'withdrawn'].includes(f.jigi)) q = q.eq('jigi_status', f.jigi);
       if (['active', 'suspended', 'deleted'].includes(f.status)) q = q.eq('status', f.status);
       return q;
     },
@@ -59,11 +60,11 @@ export const EXPORTS: Record<string, ExportList> = {
       col('나이대', 'age_group'), col('성수동과의 관계', 'seongsu_relation'), col('외국어', 'languages'), col('활동 가능 시간', 'availability_note'),
       col('자기소개', 'intro', true), col('인스타그램', 'instagram', true), col('취향', 'taste'), col('예시 코스', 'sample_course'),
       col('알게 된 경로', 'heard_from'), col('추천인', 'referred_by', true), col('상태', 'status'), col('신원 확인', 'id_verified'),
-      col('신청 시각', 'created_at'), col('심사 시각', 'reviewed_at'),
+      col('반려 사유', 'reject_reason', true), col('회원 id', 'user_id'), col('신청 시각', 'created_at'), col('심사 시각', 'reviewed_at'),
     ],
     fetch: (sb, f, from, to) => {
       let q = sb.from('jigi_applications').select('*, profiles!jigi_applications_user_id_fkey(email)').order('created_at').range(from, to);
-      if (['submitted', 'interview', 'approved', 'on_hold', 'rejected'].includes(f.status)) q = q.eq('status', f.status);
+      if (['submitted', 'interview', 'approved', 'on_hold', 'rejected', 'revoked'].includes(f.status)) q = q.eq('status', f.status);
       return q;
     },
   },

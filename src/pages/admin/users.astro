@@ -1,11 +1,11 @@
 ---
 /**
- * 관리자 회원 목록: 검색·필터, 정지/해제(사유 기록), 메모.
- * 회원 한 명 = 한 줄. 줄을 누르면 세부 정보와 관리(메모·정지)가 펼쳐진다. 저장 후에는 그 회원 줄을 펼친 채로 돌아온다(?open=).
- * 변경은 DB 함수(admin_set_user_status, admin_set_user_memo, admin_set_role)로만 하고, 함수가 audit_log에 기록한다.
- * 관리자 권한 주기·거두기는 화면에 없다. 필요할 때 Supabase SQL Editor에서 한다 (README '관리자 지정·해제', 마이그레이션 23번).
- * 역할 바꾸기(여행자 ↔ 지기): 가입 때 잘못 고른 회원이 메일로 문의하면 관리자가 바꿔 준다 (admin_set_role, 사유 필수).
- *   진행 중 예약이 있거나 30일 안에 바꾼 적이 있으면 DB 함수가 막는다. 지기 → 여행자면 공개 루트·열린 시간이 내려간다. — 마이그레이션 22번
+ * 관리자 회원 목록: 검색·필터(권한·지기 상태·계정 상태), 보유 권한·지기 상태 보기, 계정 정지/해제(사유 기록), 메모,
+ * 지기 활동 정지·복구·권한 회수와 지기 상태 기록 (docs/member-roles.md).
+ * 회원 한 명 = 한 줄. 줄을 누르면 세부 정보와 관리가 펼쳐진다. 저장 후에는 그 회원 줄을 펼친 채로 돌아온다(?open=).
+ * 변경은 DB 함수(admin_set_user_status, admin_set_user_memo, admin_set_jigi_state)로만 하고, 함수가 audit_log·지기 상태 기록에 남긴다.
+ * 지기 권한을 회수해도 회원 계정과 여행자 권한은 그대로다. 지기 승인은 지기 신청 심사 화면에서 한다.
+ * 관리자 권한 주기·거두기는 화면에 없다. 필요할 때 Supabase SQL Editor에서 한다 (README '관리자 지정·해제').
  */
 import BaseLayout from '../../layouts/BaseLayout.astro';
 import AreaNav from '../../components/account/AreaNav.astro';
@@ -15,7 +15,8 @@ import Notice from '../../components/account/Notice.astro';
 import { ADMIN_NAV } from '../../data/accountNav';
 import { interestNames } from '../../data/interests';
 import { dbError, field, notice } from '../../lib/forms';
-import type { Profile } from '../../lib/profile';
+import type { JigiStatus, Profile } from '../../lib/profile';
+import { JIGI_STATUS, JIGI_STATUSES, TONE_CLASS } from '../../data/jigiStatus';
 import { clean } from '../../scripts/formSafety';
 
 export const prerender = false;
@@ -26,6 +27,8 @@ if (!supabase || !me) return Astro.redirect('/login');
 const PAGE_SIZE = 30;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const ROLE_LABEL: Record<string, string> = { traveler: '여행자', jigi: '지기', admin: '관리자', none: '온보딩 전' };
+const JIGI_ACTION_LABEL = { suspend: '지기 활동 정지', restore: '지기 활동 복구', revoke: '지기 권한 회수' } as const;
+type JigiAction = keyof typeof JIGI_ACTION_LABEL;
 const STATUS_LABEL: Record<string, string> = { active: '활성', suspended: '정지', deleted: '삭제' };
 
 let error: string | null = null;
@@ -36,37 +39,43 @@ if (Astro.request.method === 'POST') {
   if (!UUID.test(user)) error = '잘못된 요청이에요.';
   else {
     const confirmed = field(fd, 'confirm') === 'yes';
-    const { error: rpcError } = action === 'set_role' && !confirmed
-      ? { error: { message: 'not confirmed' } }
+    const jigiAction = action.startsWith('jigi_') ? (action.slice(5) as JigiAction) : null;
+    const rpc = jigiAction && (!(jigiAction in JIGI_ACTION_LABEL) || !confirmed)
+      ? { data: null, error: { message: jigiAction in JIGI_ACTION_LABEL ? 'not confirmed' : 'invalid action' } }
       : action === 'memo'
         ? await supabase.rpc('admin_set_user_memo', { p_user: user, p_memo: clean(field(fd, 'memo'), 1000) })
-        : action === 'set_role'
-          ? await supabase.rpc('admin_set_role', { p_user: user, p_role: field(fd, 'role'), p_reason: clean(field(fd, 'role_reason'), 300) })
+        : jigiAction
+          ? await supabase.rpc('admin_set_jigi_state', { p_user: user, p_action: jigiAction, p_reason: clean(field(fd, 'jigi_reason'), 500) })
           : await supabase.rpc('admin_set_user_status', {
               p_user: user,
               p_status: action === 'suspend' ? 'suspended' : 'active',
               p_reason: clean(field(fd, 'reason'), 300),
             });
+    const rpcError = rpc.error;
+    // 지기 정지·회수 결과: 정리한 대기 요청 수, 남은 확정 만남 수
+    const result = (jigiAction ? rpc.data : null) as { cancelled_pending?: number; confirmed_upcoming?: number } | null;
     if (!rpcError || (rpcError.message !== 'not confirmed' && !dbError(rpcError, `admin users ${action}`))) {
       // 같은 검색 조건으로 돌아간다
       const back = new URL(Astro.url);
-      back.searchParams.set('notice', action === 'memo' ? 'memo' : action === 'set_role' ? 'role' : 'status');
+      back.searchParams.set('notice', action === 'memo' ? 'memo' : jigiAction ? `jigi_${jigiAction}` : 'status');
       back.searchParams.set('open', user);
+      back.searchParams.delete('cancelled');
+      if (result?.cancelled_pending) back.searchParams.set('cancelled', String(result.cancelled_pending));
+      if (result?.confirmed_upcoming) back.searchParams.set('confirmed', String(result.confirmed_upcoming));
+      else back.searchParams.delete('confirmed');
       return Astro.redirect(back.pathname + back.search);
     }
     const m = rpcError!.message;
-    const soon = m.match(/changed recently: (\d{4}-\d{2}-\d{2})/);
     error = m === 'not confirmed' ? '확인 칸에 체크해 주세요.'
-      : soon ? `역할은 30일에 한 번만 바꿀 수 있어요. ${soon[1]}부터 다시 바꿀 수 있어요.`
-      : /reason required/.test(m) ? '바꾸는 사유를 적어 주세요 (예: 메일 문의 — 가입 때 잘못 선택).'
-      : /same role/.test(m) ? '이미 그 역할이에요.'
-      : /not onboarded/.test(m) ? '가입(온보딩)을 마치지 않은 회원이에요. 가입할 때 역할을 고르면 돼요.'
-      : /cannot change an admin/.test(m) ? '관리자 계정의 역할은 여기서 바꿀 수 없어요.'
-      : /has active bookings/.test(m) ? '진행 중(대기·확정)인 예약이 있어 바꿀 수 없어요. 예약이 끝나거나 취소된 뒤에 다시 해 주세요.'
-      : /own status|own role/.test(m) ? '본인의 상태·역할은 바꿀 수 없어요.'
+      : /reason required/.test(m) ? '사유를 적어 주세요. 지기 상태 기록과 관리 기록에 남아요.'
+      : /not an approved jigi/.test(m) ? '승인되어 활동 중인 지기만 정지할 수 있어요.'
+      : /not suspended/.test(m) ? '활동 정지된 지기만 복구할 수 있어요.'
+      : /not a jigi/.test(m) ? '지기 권한이 없는 회원이에요.'
+      : /has confirmed bookings/.test(m) ? '확정된 만남이 남아 있어 권한을 회수할 수 없어요. 먼저 활동 정지 후 /admin/bookings에서 예약을 처리해 주세요.'
+      : /own status|own jigi state/.test(m) ? '본인의 상태는 바꿀 수 없어요.'
       : /another admin/.test(m) ? '다른 관리자의 상태는 바꿀 수 없어요. 먼저 SQL로 관리자 권한을 거둬 주세요 (README \'관리자 지정·해제\').'
-      : /user not active/.test(m) ? '정지되었거나 탈퇴한 회원은 바꿀 수 없어요.'
-      : /admin_set_role/.test(m) ? '역할 바꾸기 기능을 쓰려면 Supabase에서 SQL 22번을 먼저 실행해 주세요.'
+      : /user not active/.test(m) ? '계정이 정지된 회원이에요. 계정 정지를 먼저 해제해 주세요.'
+      : /admin_set_jigi_state/.test(m) ? '이 기능을 쓰려면 Supabase에서 SQL 26번을 먼저 실행해 주세요.'
       : '저장하지 못했어요. 다시 시도해 주세요.';
   }
 }
@@ -74,17 +83,20 @@ if (Astro.request.method === 'POST') {
 // 검색어는 PostgREST 필터 문법 문자( , ( ) * % \ )를 빼고 쓴다
 const q = clean(Astro.url.searchParams.get('q') ?? '', 50).replace(/[,()*%\\]/g, '');
 const role = Astro.url.searchParams.get('role') ?? '';
+const jigi = Astro.url.searchParams.get('jigi') ?? '';
 const status = Astro.url.searchParams.get('status') ?? '';
 const page = Math.max(1, Number(Astro.url.searchParams.get('page')) || 1);
 
 let query = supabase
   .from('profiles')
-  .select('id, role, display_name, email, status, nationality, languages, interests, marketing_opt_in, terms_agreed_at, created_at', { count: 'exact' })
+  .select('id, roles, jigi_status, active_mode, display_name, email, status, nationality, languages, interests, marketing_opt_in, terms_agreed_at, created_at', { count: 'exact' })
   .order('created_at', { ascending: false })
   .range((page - 1) * PAGE_SIZE, page * PAGE_SIZE - 1);
 if (q) query = query.or(`email.ilike.%${q}%,display_name.ilike.%${q}%`);
-if (role === 'none') query = query.is('role', null);
-else if (role in ROLE_LABEL) query = query.eq('role', role);
+// 권한은 여러 개일 수 있다 (roles 배열에 포함되는지로 거른다)
+if (role === 'none') query = query.is('terms_agreed_at', null).not('roles', 'cs', '{admin}');
+else if (role in ROLE_LABEL) query = query.contains('roles', [role]);
+if ((JIGI_STATUSES as string[]).includes(jigi)) query = query.eq('jigi_status', jigi);
 if (status in STATUS_LABEL) query = query.eq('status', status);
 
 const { data, count, error: listError } = await query;
@@ -94,20 +106,22 @@ const { data: notes } = users.length
   ? await supabase.from('admin_notes').select('user_id, memo').in('user_id', users.map((u) => u.id))
   : { data: [] };
 const memoOf = new Map((notes ?? []).map((n) => [n.user_id as string, n.memo as string]));
-// 마지막 역할 변경 (30일에 한 번 — 다음에 바꿀 수 있는 날을 보여 준다)
-const roleChanged = new Map<string, string>();
-const memberIds = users.filter((u) => u.role === 'traveler' || u.role === 'jigi').map((u) => u.id);
-if (memberIds.length) {
-  const { data: logs } = await supabase.from('audit_log').select('target_id, created_at')
-    .eq('action', 'user.set_role').in('target_id', memberIds).order('created_at', { ascending: false });
-  for (const l of logs ?? []) if (!roleChanged.has(l.target_id)) roleChanged.set(l.target_id, l.created_at);
+// 지기 상태 기록(신청·승인·반려·정지·복구·회수, 마이그레이션) — 지기 상태가 미신청이 아닌 회원만
+type History = { user_id: string; from_status: JigiStatus | null; to_status: JigiStatus; reason: string | null; source: string; created_at: string };
+const historyOf = new Map<string, History[]>();
+const reviewOf = new Map<string, string>();
+const jigiIds = users.filter((u) => u.jigi_status !== 'not_applied').map((u) => u.id);
+if (jigiIds.length) {
+  const [{ data: hist }, { data: review }] = await Promise.all([
+    supabase.from('jigi_status_history').select('user_id, from_status, to_status, reason, source, created_at')
+      .in('user_id', jigiIds).order('created_at', { ascending: false }).limit(300),
+    supabase.from('jigi_migration_review').select('user_id, note').in('user_id', jigiIds).is('resolved_at', null),
+  ]);
+  for (const h of (hist ?? []) as History[]) historyOf.set(h.user_id, [...(historyOf.get(h.user_id) ?? []), h]);
+  for (const r of review ?? []) reviewOf.set(r.user_id as string, r.note as string);
 }
-const nextChange = (id: string) => {
-  const last = roleChanged.get(id);
-  if (!last) return null;
-  const next = new Date(new Date(last).getTime() + 30 * 86400_000);
-  return next > new Date() ? next : null;
-};
+const rolesText = (u: Profile) => (u.roles.length ? u.roles.map((r) => ROLE_LABEL[r]).join('·') : ROLE_LABEL.none);
+const SOURCE_LABEL: Record<string, string> = { app: '회원', admin: '관리자', migration: '이전' };
 const pages = Math.max(1, Math.ceil((count ?? 0) / PAGE_SIZE));
 const pageHref = (p: number) => {
   const u = new URL(Astro.url);
@@ -116,10 +130,15 @@ const pageHref = (p: number) => {
   u.searchParams.delete('open');
   return u.pathname + u.search;
 };
+const cancelled = Number(Astro.url.searchParams.get('cancelled')) || 0;
+const confirmedLeft = Number(Astro.url.searchParams.get('confirmed')) || 0;
+const after = `${cancelled ? ` 응답 대기 요청 ${cancelled}건을 운영팀 취소로 정리했어요(여행자에게 알림).` : ''}${confirmedLeft ? ` 확정된 만남 ${confirmedLeft}건이 남아 있어요 — /admin/bookings에서 확인해 주세요.` : ''}`;
 const saved = notice(Astro.url, {
   memo: '메모를 저장했어요.',
   status: '회원 상태를 바꿨어요.',
-  role: '역할을 바꿨어요. 회원에게 알림이 갔고, 다시 로그인하거나 새로고침하면 바뀐 화면이 열려요.',
+  jigi_suspend: `지기 활동을 정지했어요. 공개 프로필·루트·열린 시간이 내려갔고, 회원에게 알림이 갔어요.${after}`,
+  jigi_restore: '지기 활동을 복구했어요. 공개였던 루트와 열린 시간이 다시 보여요.',
+  jigi_revoke: `지기 권한을 회수했어요. 계정과 여행자 권한은 그대로예요.${after}`,
 });
 const openId = Astro.url.searchParams.get('open');
 const date = (iso: string) => new Date(iso).toLocaleDateString('ko-KR', { timeZone: 'Asia/Seoul' });
@@ -130,15 +149,20 @@ const input = 'h-11 rounded-xl border border-border bg-surface px-3 text-sm';
   <section class="section pt-10! md:pt-14!">
     <div class="container-page">
       <h1 class="text-3xl font-extrabold">회원 <span class="text-lg font-semibold text-muted tabular-nums">{count ?? 0}명</span></h1>
-      <ExportForm list="users" filters={{ q, role, status }} class="mt-4" />
+      <ExportForm list="users" filters={{ q, role, status, jigi }} class="mt-4" />
 
       <form method="get" class="mt-6 flex flex-wrap gap-2" role="search">
         <label class="sr-only" for="u-q">이름·이메일 검색</label>
         <input id="u-q" name="q" type="search" value={q} placeholder="이름·이메일" class={`${input} min-w-0 flex-1 basis-48`} />
         <label class="sr-only" for="u-role">역할</label>
         <select id="u-role" name="role" class={input}>
-          <option value="">모든 역할</option>
+          <option value="">모든 권한</option>
           {Object.entries(ROLE_LABEL).map(([v, l]) => <option value={v} selected={role === v || undefined}>{l}</option>)}
+        </select>
+        <label class="sr-only" for="u-jigi">지기 상태</label>
+        <select id="u-jigi" name="jigi" class={input}>
+          <option value="">모든 지기 상태</option>
+          {JIGI_STATUSES.map((v) => <option value={v} selected={jigi === v || undefined}>{JIGI_STATUS[v].ko}</option>)}
         </select>
         <label class="sr-only" for="u-status">상태</label>
         <select id="u-status" name="status" class={input}>
@@ -156,19 +180,24 @@ const input = 'h-11 rounded-xl border border-border bg-surface px-3 text-sm';
       ) : (
         <div class="card mt-6 overflow-hidden">
           <!-- 열 제목 (넓은 화면) -->
-          <div class="hidden grid-cols-[minmax(0,1.3fr)_4.5rem_minmax(0,2fr)_minmax(0,1fr)_6.5rem_1.25rem] gap-3 border-b border-border bg-bg px-4 py-2 text-xs font-semibold text-muted md:grid" aria-hidden="true">
-            <span>이름</span><span>역할</span><span>이메일</span><span>국적</span><span>가입일</span><span></span>
+          <div class="hidden grid-cols-[minmax(0,1.3fr)_7rem_5.5rem_minmax(0,2fr)_minmax(0,1fr)_6.5rem_1.25rem] gap-3 border-b border-border bg-bg px-4 py-2 text-xs font-semibold text-muted md:grid" aria-hidden="true">
+            <span>이름</span><span>권한</span><span>지기 상태</span><span>이메일</span><span>국적</span><span>가입일</span><span></span>
           </div>
           <ul class="divide-y divide-border">
             {users.map((u) => (
               <li>
                 <details class="group" open={u.id === openId || undefined}>
-                  <summary class="grid cursor-pointer list-none grid-cols-[minmax(0,1fr)_auto_auto_1.25rem] items-center gap-3 px-4 py-2.5 text-sm hover:bg-text/[0.03] md:grid-cols-[minmax(0,1.3fr)_4.5rem_minmax(0,2fr)_minmax(0,1fr)_6.5rem_1.25rem] [&::-webkit-details-marker]:hidden">
+                  <summary class="grid cursor-pointer list-none grid-cols-[minmax(0,1fr)_auto_auto_1.25rem] items-center gap-3 px-4 py-2.5 text-sm hover:bg-text/[0.03] md:grid-cols-[minmax(0,1.3fr)_7rem_5.5rem_minmax(0,2fr)_minmax(0,1fr)_6.5rem_1.25rem] [&::-webkit-details-marker]:hidden">
                     <span class="flex min-w-0 items-center gap-2">
                       <span class="truncate font-semibold">{u.display_name || '(이름 없음)'}</span>
                       {u.status !== 'active' && <span class="shrink-0 rounded-full bg-[#FDECEC] px-2 py-0.5 text-xs font-semibold text-[#8A1C1C]">{STATUS_LABEL[u.status]}</span>}
                     </span>
-                    <span class="justify-self-start rounded-full bg-bg px-2 py-0.5 text-xs font-semibold whitespace-nowrap">{ROLE_LABEL[u.role ?? 'none']}</span>
+                    <span class="justify-self-start rounded-full bg-bg px-2 py-0.5 text-xs font-semibold whitespace-nowrap">{rolesText(u)}</span>
+                    <span class="hidden md:block">
+                      {u.jigi_status === 'not_applied'
+                        ? <span class="text-xs text-muted">-</span>
+                        : <span class={`rounded-full px-2 py-0.5 text-xs font-semibold whitespace-nowrap ${TONE_CLASS[JIGI_STATUS[u.jigi_status].tone]}`}>{JIGI_STATUS[u.jigi_status].ko}{reviewOf.has(u.id) ? ' ⚠' : ''}</span>}
+                    </span>
                     <span class="hidden truncate text-muted md:block">{u.email}</span>
                     <span class="hidden truncate text-muted md:block">{u.nationality || '-'}</span>
                     <span class="text-muted tabular-nums whitespace-nowrap">{date(u.created_at)}</span>
@@ -182,7 +211,13 @@ const input = 'h-11 rounded-xl border border-border bg-surface px-3 text-sm';
                       <div><dt class="inline text-muted">관심사 </dt><dd class="inline">{interestNames(u.interests, 'ko').join(', ') || '-'}</dd></div>
                       <div><dt class="inline text-muted">마케팅 수신 </dt><dd class="inline">{u.marketing_opt_in ? '동의' : '-'}</dd></div>
                       <div><dt class="inline text-muted">약관 동의 </dt><dd class="inline">{u.terms_agreed_at ? date(u.terms_agreed_at) : '-'}</dd></div>
+                      <div><dt class="inline text-muted">보유 권한 </dt><dd class="inline">{rolesText(u)}</dd></div>
+                      <div><dt class="inline text-muted">지기 상태 </dt><dd class="inline">{JIGI_STATUS[u.jigi_status].ko}</dd></div>
+                      <div><dt class="inline text-muted">마지막 모드 </dt><dd class="inline">{u.active_mode === 'jigi' ? '지기' : '여행자'}</dd></div>
                     </dl>
+                    {reviewOf.has(u.id) && (
+                      <p class="mt-3 rounded-xl bg-[#FFF4E0] px-3.5 py-2.5 text-sm text-[#8A5A00]"><span class="font-semibold">마이그레이션 확인 필요 · </span>{reviewOf.get(u.id)}</p>
+                    )}
                     <div class="mt-4 grid gap-4 md:grid-cols-2">
                       <form method="post" class="space-y-2">
                         <input type="hidden" name="user" value={u.id} />
@@ -191,7 +226,7 @@ const input = 'h-11 rounded-xl border border-border bg-surface px-3 text-sm';
                         <textarea id={`memo-${u.id}`} name="memo" rows="2" maxlength="1000" class="block w-full rounded-xl border border-border bg-surface p-3 text-sm">{memoOf.get(u.id) ?? ''}</textarea>
                         <button type="submit" class="h-10 rounded-xl border border-border bg-surface px-4 text-sm font-semibold hover:border-text">메모 저장</button>
                       </form>
-                      {u.role !== 'admin' && u.id !== me.id && (
+                      {!u.roles.includes('admin') && u.id !== me.id && (
                         <form method="post" class="space-y-2">
                           <input type="hidden" name="user" value={u.id} />
                           <input type="hidden" name="action" value={u.status === 'suspended' ? 'activate' : 'suspend'} />
@@ -203,38 +238,49 @@ const input = 'h-11 rounded-xl border border-border bg-surface px-3 text-sm';
                         </form>
                       )}
                     </div>
-                    {u.id !== me.id && (u.role === 'traveler' || u.role === 'jigi') && u.terms_agreed_at && (() => {
-                      const to = u.role === 'traveler' ? 'jigi' : 'traveler';
-                      const wait = nextChange(u.id);
+                    {u.id !== me.id && (u.jigi_status === 'approved' || u.jigi_status === 'suspended') && (() => {
+                      // 지기 활동 관리: 승인 → 정지/회수, 정지 → 복구/회수. 회원 계정·여행자 권한은 그대로
+                      const actions: JigiAction[] = u.jigi_status === 'approved' ? ['suspend', 'revoke'] : ['restore', 'revoke'];
                       return (
-                        <form method="post" class="mt-4 space-y-2 rounded-xl border border-border bg-surface p-3.5">
-                          <input type="hidden" name="user" value={u.id} />
-                          <input type="hidden" name="action" value="set_role" />
-                          <input type="hidden" name="role" value={to} />
-                          <p class="text-sm font-semibold">역할 바꾸기: {ROLE_LABEL[u.role!]} → {ROLE_LABEL[to]}</p>
-                          <p class="text-xs text-muted">
-                            가입 때 역할을 잘못 고른 회원이 메일로 문의했을 때 써요. 30일에 한 번만 바꿀 수 있고, 진행 중(대기·확정) 예약이 있으면 바꿀 수 없어요.
-                            {to === 'traveler'
-                              ? ' 지기 공개 프로필이 숨겨지고, 공개·검수 중 루트는 비공개로, 앞으로의 열린 시간은 사라져요 (루트·신청서 내용은 남아요).'
-                              : ' 처음 지기가 되는 회원은 지기 신청서부터 내요. 예전에 승인된 지기였다면 공개 프로필이 다시 켜져요 (루트는 다시 검수 요청).'}
-                            {roleChanged.get(u.id) && ` 마지막 변경: ${date(roleChanged.get(u.id)!)}.`}
-                          </p>
-                          {wait ? (
-                            <p class="text-sm font-semibold text-[#8A1C1C]">{date(wait.toISOString())}부터 다시 바꿀 수 있어요.</p>
-                          ) : (
-                            <>
-                              <label class="sr-only" for={`rreason-${u.id}`}>사유</label>
-                              <input id={`rreason-${u.id}`} name="role_reason" type="text" maxlength="300" required placeholder="사유 (예: 메일 문의 11/18 — 가입 때 잘못 선택)" class={`${input} block w-full`} />
+                        <div class="mt-4 grid gap-3 md:grid-cols-2">
+                          {actions.map((a) => (
+                            <form method="post" class="space-y-2 rounded-xl border border-border bg-surface p-3.5">
+                              <input type="hidden" name="user" value={u.id} />
+                              <input type="hidden" name="action" value={`jigi_${a}`} />
+                              <p class="text-sm font-semibold">{JIGI_ACTION_LABEL[a]}</p>
+                              <p class="text-xs text-muted">
+                                {a === 'suspend' && '공개 프로필·루트·열린 시간이 내려가고 응답 대기 요청은 운영팀 취소돼요. 확정된 만남은 남아요. 여행자 기능은 그대로예요.'}
+                                {a === 'restore' && '승인된 지기로 되돌려요. 공개였던 루트와 열린 시간이 다시 보여요.'}
+                                {a === 'revoke' && '지기 활동을 끝내요(활동 종료). 확정된 만남이 있으면 할 수 없어요. 루트는 비공개가 되고, 회원은 나중에 다시 신청할 수 있어요.'}
+                              </p>
+                              <label class="sr-only" for={`jreason-${a}-${u.id}`}>사유</label>
+                              <input id={`jreason-${a}-${u.id}`} name="jigi_reason" type="text" maxlength="500" required placeholder="사유 (지기 상태 기록에 남아요)" class={`${input} block w-full`} />
                               <label class="flex items-center gap-2 text-sm">
                                 <input type="checkbox" name="confirm" value="yes" required class="size-4" />
-                                {`${u.display_name || '이 회원'}님을 ${ROLE_LABEL[to]}(으)로 바꿀게요.`}
+                                {`${u.display_name || '이 회원'}님에게 적용할게요.`}
                               </label>
-                              <button type="submit" class="h-10 rounded-xl bg-text px-4 text-sm font-semibold text-white">{ROLE_LABEL[to]}(으)로 바꾸기</button>
-                            </>
-                          )}
-                        </form>
+                              <button type="submit" class:list={['h-10 rounded-xl px-4 text-sm font-semibold text-white', a === 'restore' ? 'bg-jigi-strong' : a === 'revoke' ? 'bg-[#B42318]' : 'bg-text']}>{JIGI_ACTION_LABEL[a]}</button>
+                            </form>
+                          ))}
+                        </div>
                       );
                     })()}
+                    {u.jigi_status === 'pending' && (
+                      <p class="mt-4 text-sm"><a href="/admin/jigi-applications" class="font-semibold underline underline-offset-2">지기 신청 심사</a>에서 승인·반려할 수 있어요.</p>
+                    )}
+                    {historyOf.has(u.id) && (
+                      <details class="mt-4">
+                        <summary class="cursor-pointer text-sm font-semibold">지기 상태 기록 {historyOf.get(u.id)!.length}건</summary>
+                        <ol class="mt-2 space-y-1 text-sm">
+                          {historyOf.get(u.id)!.map((h) => (
+                            <li class="text-muted">
+                              <span class="tabular-nums">{date(h.created_at)}</span> · {h.from_status ? JIGI_STATUS[h.from_status].ko : '-'} → <span class="font-semibold text-text">{JIGI_STATUS[h.to_status].ko}</span>
+                              {` · ${SOURCE_LABEL[h.source] ?? h.source}`}{h.reason && ` · ${h.reason}`}
+                            </li>
+                          ))}
+                        </ol>
+                      </details>
+                    )}
                   </div>
                 </details>
               </li>

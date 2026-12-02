@@ -3,6 +3,7 @@
  * 루트 고치기 (자기 루트만). 검수 중이면 잠겨 있다.
  * 공개·비공개 루트를 저장하면 '작성 중'으로 돌아가 다시 검수를 받는다 (DB 함수 save_route가 처리).
  */
+import { isAdmin } from '../../../../lib/profile';
 import BaseLayout from '../../../../layouts/BaseLayout.astro';
 import AreaNav from '../../../../components/account/AreaNav.astro';
 import JigiOnly from '../../../../components/account/JigiOnly.astro';
@@ -55,7 +56,7 @@ const status = loaded?.route.status;
       <a href="/partner/routes" class="text-sm font-semibold text-muted hover:text-text">← 내 루트</a>
       <h1 class="mt-3 text-3xl font-extrabold">루트 고치기</h1>
       {!jigi || !values || !status ? (
-        <JigiOnly isAdmin={profile.role === 'admin'} />
+        <JigiOnly isAdmin={isAdmin(profile)} />
       ) : (
         <>
           <div class="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1">

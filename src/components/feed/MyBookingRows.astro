@@ -8,12 +8,13 @@ import StatusBadge from '../ui/StatusBadge.astro';
 import { kstWhen } from '../../data/bookingOptions';
 import { BOOKING_COLUMNS, type BookingRow } from '../../lib/bookings';
 import { dbError } from '../../lib/forms';
+import { isTraveler } from '../../lib/profile';
 
 const { supabase, profile } = Astro.locals;
 let next: BookingRow | null = null;
 let waiting = 0;
-if (supabase && profile?.role === 'traveler') {
-  const { data, error } = await supabase.from('bookings').select(BOOKING_COLUMNS).eq('traveler_id', profile.id)
+if (supabase && isTraveler(profile)) {
+  const { data, error } = await supabase.from('bookings').select(BOOKING_COLUMNS).eq('traveler_id', profile!.id)
     .in('status', ['pending', 'confirmed']).gt('ends_at', new Date().toISOString()).order('starts_at').limit(10);
   dbError(error, 'load feed bookings');
   const active = (data ?? []) as BookingRow[];

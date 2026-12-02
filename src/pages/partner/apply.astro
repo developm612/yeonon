@@ -1,24 +1,35 @@
 ---
 /**
- * 로그인 후 지기 신청서. 사전 신청과 같은 폼(JigiApplyForm mode="account")을 쓰고,
- * 서버에서 같은 규칙(lib/jigiApplication.ts)으로 다시 검증해 jigi_applications에 저장한다. 1인 1건.
+ * 지기 신청서 (docs/member-roles.md '지기 신청'). 가입한 회원(여행자)이 같은 계정으로 신청한다.
+ * 사전 신청과 같은 폼(JigiApplyForm mode="account")을 쓰고, 서버에서 같은 규칙(lib/jigiApplication.ts)으로 다시 검증한 뒤
+ * DB 함수 submit_jigi_application()으로 저장한다 — 함수가 자격(미신청·반려·활동 종료)과 중복 신청을 다시 막는다.
+ * 이미 입력한 정보는 다시 묻지 않게 미리 채운다: 재신청이면 지난 신청서, 처음이면 프로필의 관심사·사용 언어.
+ * 신청 자격이 없으면(심사 중·승인·정지) 지기 화면(/partner)의 현황으로 보낸다.
  */
 import BaseLayout from '../../layouts/BaseLayout.astro';
 import AreaNav from '../../components/account/AreaNav.astro';
 import JigiApplyForm from '../../components/app/JigiApplyForm.astro';
 import { PARTNER_NAV } from '../../data/accountNav';
+import { CAN_APPLY } from '../../data/jigiStatus';
+import { LANGUAGES } from '../../data/jigiApplyOptions';
+import { INTEREST_MAX, isInterestId } from '../../data/interests';
 import { dbError, field, fields } from '../../lib/forms';
 import { validateJigiApplication } from '../../lib/jigiApplication';
+import { hasJigiRole, isAdmin, isTraveler } from '../../lib/profile';
+import { queueAnalyticsEvent } from '../../lib/analytics';
 
 export const prerender = false;
 
 const { profile, supabase } = Astro.locals;
 if (!profile || !supabase) return Astro.redirect('/onboarding');
 
-const { data: existing } = await supabase.from('jigi_applications').select('id').eq('user_id', profile.id).maybeSingle();
-if (existing) return Astro.redirect('/partner');
-// 관리자가 확인용으로 들어온 경우 화면만 보여 주고 저장은 막는다 (DB도 지기만 신청 가능)
-const canApply = profile.role === 'jigi';
+const admin = isAdmin(profile);
+// 관리자가 확인용으로 들어온 경우 화면만 보여 주고 저장은 막는다 (DB 함수도 traveler 권한이 있는 회원만 받는다)
+const canApply = isTraveler(profile) && CAN_APPLY.includes(profile.jigi_status);
+if (!canApply && !admin) return Astro.redirect('/partner');
+
+// 여행자 사용 언어(영문) → 지기 신청서의 대화 가능 외국어
+const LANGUAGE_MAP: Record<string, string> = { English: '영어', Japanese: '일본어', Chinese: '중국어', Spanish: '기타 외국어', French: '기타 외국어', German: '기타 외국어', Other: '기타 외국어' };
 
 let values: Record<string, string | string[]> = {};
 let error: { field: string; message: string } | undefined;
@@ -27,27 +38,76 @@ if (Astro.request.method === 'POST' && canApply) {
   const fd = await Astro.request.formData();
   const result = validateJigiApplication((k) => field(fd, k), (k) => fields(fd, k));
   if (result.ok) {
-    const { error: insertError } = await supabase.from('jigi_applications').insert(result.data);
-    if (!dbError(insertError, 'insert jigi application') || insertError?.code === '23505') {
+    const d = result.data;
+    const { error: rpcError } = await supabase.rpc('submit_jigi_application', {
+      p_name: d.name,
+      p_phone: d.phone,
+      p_age_group: d.age_group,
+      p_seongsu_relation: d.seongsu_relation,
+      p_languages: d.languages,
+      p_availability_note: d.availability_note,
+      p_intro: d.intro,
+      p_instagram: d.instagram,
+      p_taste: d.taste,
+      p_sample_course: d.sample_course,
+      p_heard_from: d.heard_from,
+      p_referred_by: d.referred_by,
+    });
+    // 이미 신청했으면(다른 탭에서 먼저 보냄 등) 현황 화면으로
+    if (!rpcError || /already/.test(rpcError.message)) {
+      // GA4: 신청서가 DB에 저장됐을 때만 (신청 내용·이름·연락처는 보내지 않는다)
+      if (!rpcError) queueAnalyticsEvent(Astro.cookies, Astro.url, 'jigi_application_submit', { reapply: profile.jigi_status !== 'not_applied' });
       return Astro.redirect('/partner?notice=applied');
     }
-    error = { field: '', message: '신청서를 저장하지 못했어요. 잠시 후 다시 시도해 주세요.' };
+    dbError(rpcError, 'submit_jigi_application');
+    error = { field: '', message: /submit_jigi_application/.test(rpcError.message)
+      ? '지기 신청 기능을 쓰려면 Supabase에서 SQL 26번을 먼저 실행해 주세요.'
+      : '신청서를 저장하지 못했어요. 잠시 후 다시 시도해 주세요.' };
   } else {
     error = { field: result.field, message: result.message };
   }
   // 입력한 내용을 그대로 다시 채워 보여 준다
   for (const k of ['name', 'phone', 'age_group', 'seongsu_relation', 'intro', 'sample_course', 'instagram', 'heard_from', 'referred_by']) values[k] = field(fd, k);
   for (const k of ['languages', 'availability', 'taste']) values[k] = fields(fd, k);
+} else if (canApply) {
+  // 미리 채우기: 재신청이면 지난 신청서 내용(연락처 포함, 본인 것), 처음이면 프로필의 관심사·사용 언어
+  const { data: last } = await supabase.from('jigi_applications')
+    .select('name, phone, age_group, seongsu_relation, languages, availability_note, intro, instagram, taste, sample_course, heard_from, referred_by')
+    .eq('user_id', profile.id).order('created_at', { ascending: false }).limit(1).maybeSingle();
+  if (last) {
+    values = {
+      name: last.name, phone: last.phone, age_group: last.age_group, seongsu_relation: last.seongsu_relation,
+      languages: last.languages, availability: String(last.availability_note ?? '').split(', ').filter(Boolean),
+      intro: last.intro, instagram: last.instagram ?? '', taste: last.taste, sample_course: last.sample_course ?? '',
+      heard_from: last.heard_from, referred_by: last.referred_by ?? '',
+    };
+  } else {
+    values = {
+      languages: [...new Set(profile.languages.map((l) => LANGUAGE_MAP[l]).filter((l): l is string => Boolean(l) && LANGUAGES.includes(l)))],
+      taste: profile.interests.filter(isInterestId).slice(0, INTEREST_MAX),
+    };
+  }
 }
+const reapply = canApply && profile.jigi_status !== 'not_applied';
 ---
 <BaseLayout title="지기 신청서 | YEONON" description="연온 지기 신청서" lang="ko" noindex>
-  <AreaNav items={PARTNER_NAV} label="지기 메뉴" desktopOnly />
-  {!canApply && (
-    <p class="container-page mt-6 rounded-xl bg-brand-soft px-4 py-3 text-sm font-medium text-brand">관리자 확인용 화면이에요. 신청은 지기 계정으로만 할 수 있어요.</p>
+  {(hasJigiRole(profile) || admin) && <AreaNav items={PARTNER_NAV} label="지기 메뉴" desktopOnly />}
+  {admin && !canApply && (
+    <p class="container-page mt-6 rounded-xl bg-brand-soft px-4 py-3 text-sm font-medium text-brand">관리자 확인용 화면이에요. 신청은 일반 회원 계정으로만 할 수 있어요.</p>
+  )}
+  {canApply && (
+    <p class="container-page mt-6 rounded-xl bg-jigi-soft px-4 py-3 text-sm font-medium text-jigi-strong">
+      {reapply ? '다시 신청하는 중이에요. 지난 신청 내용을 채워 두었어요 — 보완할 부분을 고쳐 주세요.' : '지금 계정 그대로 신청해요. 프로필의 관심사·사용 언어를 미리 채워 두었어요.'}
+      심사 중에도 여행자 기능은 그대로 쓸 수 있어요.
+    </p>
   )}
   <JigiApplyForm mode="account" account={{ email: profile.email ?? '', name: profile.display_name }} values={values} error={error} />
 </BaseLayout>
 
 <script>
   import '../../scripts/jigiApply.ts';
+  import { track } from '../../scripts/analytics';
+  // GA4: 신청서를 처음 고치기 시작할 때 한 번 (페이지를 열기만 한 것은 세지 않는다)
+  const form = document.querySelector<HTMLFormElement>('[data-jigi-form]');
+  form?.addEventListener('input', () => track('jigi_application_start'), { once: true });
 </script>

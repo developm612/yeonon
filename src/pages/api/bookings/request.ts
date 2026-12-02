@@ -5,11 +5,13 @@ import { mailBookingNotifications } from '../../../lib/mail';
 import { redactContacts } from '../../../lib/recommend/input';
 import { UUID } from '../../../lib/routes';
 import { queueAnalyticsEvent } from '../../../lib/analytics';
+import { isTraveler } from '../../../lib/profile';
 
 export const prerender = false;
 
 /**
- * 매칭 요청 (여행자). 입력 검증 → request_booking() 한 번 (슬롯 잠금·예약·할인·알림이 한 트랜잭션).
+ * 매칭 요청 (여행자 권한 — 모든 일반 회원). 입력 검증 → request_booking() 한 번 (슬롯 잠금·예약·할인·알림이 한 트랜잭션).
+ * 자기 루트 요청(own_route)·권한은 DB 함수가 다시 막는다. 지금 화면 모드와 관계없이 이 예약에서 요청한 사람이 여행자로 기록된다.
  * 본문: { slot_id, party_size, note?, route_id?, recommendation_id? }
  *   route_id는 '방금 마감됐어요'일 때 같은 루트의 다른 시간(alternatives)을 돌려주는 데만 쓴다.
  * 메모의 연락처(이메일·전화·링크·SNS 아이디)는 지우고 저장한다 — 연락은 매칭 후 YEONON 안에서.
@@ -21,7 +23,7 @@ export const POST: APIRoute = async (ctx) => {
   if (denied) return denied;
   if (!req) return bookingFail(req, 'invalid_input', 'en');
   const supabase = ctx.locals.supabase!;
-  if (ctx.locals.profile!.role !== 'traveler') return bookingFail(req, 'travelers_only', 'en');
+  if (!isTraveler(ctx.locals.profile)) return bookingFail(req, 'travelers_only', 'en');
 
   const slotId = str(req.body.slot_id);
   const routeId = str(req.body.route_id);

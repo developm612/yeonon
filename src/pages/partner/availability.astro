@@ -3,6 +3,7 @@
  * 가능 시간: 주간 반복 시간 + 날짜별 예외(쉬는 날·추가로 여는 날) + 확정 방식.
  * 저장하면 DB가 공개 루트마다 앞으로 4주치 슬롯을 루트 소요 시간 간격으로 다시 만든다 (refresh_jigi_slots).
  */
+import { isAdmin } from '../../lib/profile';
 import BaseLayout from '../../layouts/BaseLayout.astro';
 import AreaNav from '../../components/account/AreaNav.astro';
 import JigiOnly from '../../components/account/JigiOnly.astro';
@@ -103,7 +104,7 @@ const pill = 'flex min-h-11 cursor-pointer items-start gap-3 rounded-[14px] bord
       {error && <Notice tone="error" class="mt-6">{error}</Notice>}
 
       {!jigi ? (
-        <JigiOnly isAdmin={profile.role === 'admin'} />
+        <JigiOnly isAdmin={isAdmin(profile)} />
       ) : (
         <>
           <!-- 주간 반복 + 확정 방식 -->

@@ -11,12 +11,16 @@ import { kstWhen } from '../../data/bookingOptions';
 import { dbError, field } from '../../lib/forms';
 import { UUID } from '../../lib/routes';
 import { safeNext } from '../../lib/supabase';
+import { effectiveMode, isAdmin } from '../../lib/profile';
 
 export const prerender = false;
 
 const { profile, supabase } = Astro.locals;
 if (!profile || !supabase) return Astro.redirect('/login');
-const lang = profile.role === 'traveler' ? 'en' : 'ko';
+// 지금 모드의 언어·메뉴 (여행자 영문, 지기·관리자 한글). 알림 자체는 받는 쪽(여행자/지기) 언어로 만들어진다
+const admin = isAdmin(profile);
+const mode = effectiveMode(profile);
+const lang = admin || mode === 'jigi' ? 'ko' : 'en';
 const ko = lang === 'ko';
 
 // 읽음 처리: 전부 / 하나 열기(읽음 표시 후 그 링크로 이동)
@@ -34,10 +38,10 @@ dbError(error, 'load notifications');
 const items = data ?? [];
 const unread = items.filter((n) => !n.read_at).length;
 // 여행자는 상단 바·하단 탭바가 메뉴를 맡는다. 지기는 데스크톱 얇은 메뉴, 관리자는 관리자 메뉴
-const nav = profile.role === 'traveler' ? null : profile.role === 'jigi' ? PARTNER_NAV : ADMIN_NAV;
+const nav = admin ? ADMIN_NAV : mode === 'jigi' ? PARTNER_NAV : null;
 ---
 <BaseLayout title={ko ? '알림 | YEONON' : 'Notifications | YEONON'} description={ko ? '연온 알림' : 'Your YEONON notifications.'} lang={lang} noindex>
-  {nav && <AreaNav items={nav} label={ko ? '회원 메뉴' : 'Member menu'} lang={lang} desktopOnly={profile.role === 'jigi'} />}
+  {nav && <AreaNav items={nav} label={ko ? '회원 메뉴' : 'Member menu'} lang={lang} desktopOnly={!admin} />}
   <section class="section pt-10! md:pt-14!">
     <div class="container-page max-w-2xl!">
       <div class="flex flex-wrap items-end justify-between gap-3">

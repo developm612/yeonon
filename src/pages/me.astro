@@ -4,6 +4,7 @@
  * 여행자 프로필. 본인이 바꿀 수 있는 칸만 저장한다 (DB 권한도 같은 칸만 허용 — 20261110000001_profiles.sql).
  * 화면 (yeonon-traveler-ui-plan.md 5-7): 카드로 쪼개지 않은 한 장의 폼 + 여백 구분, 저장 버튼은 아래에 고정.
  * 로그아웃·계정 삭제는 맨 아래 글자 버튼.
+ * 지기 메뉴: 지기 상태에 따라 지기 지원하기 / 신청 현황 / 지기 모드로 전환 / 다시 신청 (docs/member-roles.md).
  */
 import BaseLayout from '../layouts/BaseLayout.astro';
 import Icon from '../components/Icon.astro';
@@ -15,7 +16,8 @@ import { interestIcon } from '../data/stopKinds';
 import { INTERESTS, INTEREST_MAX, isInterestId } from '../data/interests';
 import { dbError, field, fields, notice } from '../lib/forms';
 import { clean } from '../scripts/formSafety';
-import { ROLE_CHANGE_DAYS, roleChangeMailto } from '../lib/roleChange';
+import { JIGI_STATUS } from '../data/jigiStatus';
+import { canUseJigiMode, isAdmin } from '../lib/profile';
 
 export const prerender = false;
 
@@ -53,6 +55,15 @@ if (Astro.request.method === 'POST') {
 }
 
 const saved = notice(Astro.url, { saved: 'Your profile is saved.' });
+// 지기 메뉴 한 줄 (지기 화면은 한국어 — 성수에서 활동하는 로컬 지기 프로그램)
+const js = profile.jigi_status;
+const jigiRow = isAdmin(profile) ? null
+  : canUseJigiMode(profile) ? { href: '/switch?to=jigi', title: 'Switch to jigi mode', sub: 'Same account — your bookings and chats stay as they are.' }
+  : js === 'pending' ? { href: '/partner', title: 'Jigi application', sub: `${JIGI_STATUS.pending.en}. You can keep using YEONON as a traveler meanwhile.` }
+  : js === 'rejected' ? { href: '/partner', title: 'Jigi application', sub: `${JIGI_STATUS.rejected.en} — see the note and apply again.` }
+  : js === 'suspended' ? { href: '/partner', title: 'Jigi activity paused', sub: 'Your traveler account works as usual.' }
+  : js === 'withdrawn' ? { href: '/partner', title: 'Become a jigi again', sub: 'Your jigi activity ended. You can apply again.' }
+  : { href: '/partner', title: 'Become a jigi (local host)', sub: 'Show travelers your Seongsu with the same account. The jigi program is in Korean.' };
 const input = 'mt-2 block h-[52px] w-full rounded-control border border-hairline bg-paper px-4 text-[1.0625rem] focus:border-on-blue focus:outline-none focus:ring-3 focus:ring-on-blue/20';
 const pill = 'flex min-h-12 cursor-pointer items-center gap-2.5 rounded-control border border-hairline bg-paper px-3.5 text-[0.9375rem] font-semibold transition-colors hover:border-ink has-checked:border-on-blue has-checked:bg-on-blue-soft has-disabled:cursor-not-allowed has-disabled:opacity-45';
 const check = 'size-[18px] shrink-0 cursor-pointer accent-on-blue';
@@ -123,12 +134,12 @@ const check = 'size-[18px] shrink-0 cursor-pointer accent-on-blue';
           Bookings <Icon name="chevron-right" class="size-5 text-stone" />
         </a>
       </li>
-      {profile.role === 'traveler' && <li>
-        <!-- 역할 바꾸기: 메일로 문의 → 관리자가 바꿔 준다 (lib/roleChange.ts) -->
-        <a href={roleChangeMailto('traveler', profile.email)} class="flex min-h-14 items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-concrete">
+      {jigiRow && <li>
+        <!-- 지기: 신청·현황·모드 전환 (같은 계정) -->
+        <a href={jigiRow.href} class="flex min-h-14 items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-concrete" data-jigi-entry={js}>
           <span class="min-w-0">
-            <span class="block font-semibold">Want to be a local host (jigi) instead?</span>
-            <span class="t-small block font-normal text-stone">Email us and we'll switch your account. Once every {ROLE_CHANGE_DAYS} days, with no active bookings.</span>
+            <span class="block font-semibold">{jigiRow.title}</span>
+            <span class="t-small block font-normal text-stone">{jigiRow.sub}</span>
           </span>
           <Icon name="chevron-right" class="size-5 shrink-0 text-stone" />
         </a>

@@ -29,6 +29,8 @@ if (!supabase || !profile) return Astro.redirect('/login');
 const id = Astro.params.id ?? '';
 const { data } = UUID.test(id) ? await supabase.from('bookings').select(BOOKING_COLUMNS).eq('id', id).maybeSingle() : { data: null };
 const booking = data as BookingRow | null;
+// 한 계정이 여행자이면서 지기일 수 있다 — 내가 이 예약의 지기면 지기 화면으로 (예약마다 참여한 쪽이 정해져 있다)
+if (booking && booking.traveler_id !== profile.id && booking.jigi_id === profile.id) return Astro.redirect(`/partner/bookings/${booking.id}`);
 if (!booking) Astro.response.status = 404;
 
 // 후기 쓰기·고치기·지우기 (만남이 끝난 예약의 여행자만 — DB 함수가 다시 확인한다)

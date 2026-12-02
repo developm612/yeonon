@@ -1,7 +1,7 @@
 import { defineMiddleware } from 'astro:middleware';
 import { createSupabasePublicClient, createSupabaseServerClient, isAppOpen, isAuthConfigured } from './lib/supabase';
 import { PUBLIC_CACHE_CONTROL, isPublicShell } from './lib/publicCache';
-import { AREAS, PROFILE_COLUMNS, homeFor, inArea, isOnboarded, type Profile } from './lib/profile';
+import { AREAS, PROFILE_COLUMNS, areaOf, canUseJigiMode, effectiveMode, homeFor, inArea, isAdmin, isOnboarded, type Mode, type Profile } from './lib/profile';
 import { needsLegalConsent } from './config/legal';
 import { legacyRedirect } from './data/paths';
 
@@ -55,13 +55,15 @@ export const onRequest = defineMiddleware(async (context, next) => {
   const { user, profile } = context.locals;
   const here = context.url.pathname + context.url.search;
 
-  // 첫 화면(/)을 주소창에 바로 열면 마지막으로 본 탭으로. 지기 계정은 기본이 지기 탭.
-  // 여행자 계정의 첫 화면은 언제나 Travelers (지기 탭을 둘러본 뒤에도 — 다른 역할 영역에서 홈으로 보낼 때 맴돌지 않게)
-  // (상단 Travelers 탭은 /switch?to=travelers 를 거쳐 쿠키를 바꾸므로 여기서 다시 지기 탭으로 튕기지 않는다)
+  // 첫 화면(/)을 주소창에 바로 열면 마지막으로 쓴 모드로 (docs/member-roles.md).
+  //   회원: DB에 저장된 모드(active_mode) — 승인된 지기가 지기 모드였으면 /partner. 그 밖의 회원은 언제나 Travelers.
+  //   비회원: 마지막으로 본 탭 쿠키 (지기 탭을 둘러보던 방문자)
+  // (상단 Travelers 탭은 /switch?to=travelers 를 거쳐 모드를 바꾸므로 여기서 다시 지기 화면으로 튕기지 않는다)
   const tab = context.cookies.get(TAB_COOKIE)?.value;
+  const member = profile && profile.status === 'active' && isOnboarded(profile) ? profile : null;
   // (캐시하는 공개 화면에서는 세션을 모르므로 브라우저가 /api/session 결과로 대신한다 — scripts/session.ts)
   if (!shell && path === '/' && context.request.method === 'GET' && !context.url.search) {
-    if (profile?.role !== 'traveler' && (tab === 'jigi' || (!tab && profile?.role === 'jigi'))) return context.redirect('/partner');
+    if (member ? !isAdmin(member) && effectiveMode(member) === 'jigi' : tab === 'jigi') return context.redirect('/partner');
   }
 
   // /partner(지기 시작 화면)는 로그인 없이 열린다. 로그인했으면 아래 확인(온보딩·동의·정지)은 그대로 하되, 역할 이동은 하지 않는다
@@ -76,13 +78,13 @@ export const onRequest = defineMiddleware(async (context, next) => {
       return context.redirect('/suspended');
     } else if (!isOnboarded(profile)) {
       if (path !== '/onboarding' && !inArea(path, '/account')) return context.redirect('/onboarding?next=' + encodeURIComponent(here));
-    } else if (profile.role !== 'admin' && needsLegalConsent(profile) && !inArea(path, '/account')) {
+    } else if (!isAdmin(profile) && needsLegalConsent(profile) && !inArea(path, '/account')) {
       // 약관·개인정보처리방침이 개정되었으면(동의한 시행일이 다르면) 먼저 다시 동의를 받는다 (/account/consent)
       return context.redirect('/account/consent?next=' + encodeURIComponent(here));
     } else if (!partnerStart) {
-      const area = AREAS.find((a) => inArea(path, a.base));
-      // 다른 역할의 영역에 들어오면 자기 홈으로 보낸다 (예: 여행자가 /partner/routes, 지기가 /bookings)
-      if (area && !area.roles.includes(profile.role!)) return context.redirect(homeFor(profile));
+      const area = areaOf(path);
+      // 권한이 없는 영역: 지기 전용 화면 → 지기 신청 현황(/partner), 그 밖 → 홈. 화면을 숨기는 것과 별개로 DB 함수·RLS가 다시 막는다
+      if (area && !area.allow(profile)) return context.redirect(area.denied === '/' ? homeFor(profile) : area.denied);
     }
   }
 
@@ -99,13 +101,25 @@ export const onRequest = defineMiddleware(async (context, next) => {
   const indexable = isAppOpen && (path === '/' || /^\/routes\/[^/]+$/.test(path));
   if (!indexable) response.headers.set('X-Robots-Tag', 'noindex, nofollow');
 
-  // 마지막으로 본 탭 기억 (화면을 성공적으로 보여 줄 때만)
+  // 마지막으로 쓴 화면 기억 (화면을 성공적으로 보여 줄 때만)
   // (공개 화면 캐시에서는 /api/session이 대신 기억한다 — 응답에 쿠키가 있으면 캐시되지 않으므로)
   if (!shell && context.request.method === 'GET' && response.status === 200) {
-    const seen = inArea(path, '/partner') ? 'jigi' : path === '/' || inArea(path, '/routes') || AREAS.slice(0, 4).some((a) => inArea(path, a.base)) ? 'travelers' : null;
-    if (seen && seen !== tab) {
-      response.headers.append('Set-Cookie', `${TAB_COOKIE}=${seen}; Path=/; Max-Age=${TAB_MAX_AGE}; SameSite=Lax${context.url.protocol === 'https:' ? '; Secure' : ''}`);
+    const seen = seenMode(path);
+    const seenTab = seen === 'jigi' ? 'jigi' : seen === 'traveler' ? 'travelers' : null;
+    if (seenTab && seenTab !== tab) {
+      response.headers.append('Set-Cookie', `${TAB_COOKIE}=${seenTab}; Path=/; Max-Age=${TAB_MAX_AGE}; SameSite=Lax${context.url.protocol === 'https:' ? '; Secure' : ''}`);
+    }
+    // 회원: 모드가 바뀌었을 때만 DB에 저장 (지기 모드는 승인된 지기만 — DB 함수가 다시 확인한다)
+    if (member && context.locals.supabase && seen && seen !== member.active_mode && (seen === 'traveler' || canUseJigiMode(member))) {
+      const { error } = await context.locals.supabase.rpc('set_active_mode', { p_mode: seen });
+      if (error) console.error('[YEONON] set_active_mode:', error.code, error.message);
     }
   }
   return response;
 });
+
+/** 이 경로를 열면 쓰는 화면 모드 (모드가 없는 곳은 null — 계정·관리자·로그인 화면) */
+function seenMode(path: string): Mode | null {
+  if (path === '/' || inArea(path, '/routes')) return 'traveler';
+  return areaOf(path)?.mode ?? null;
+}
