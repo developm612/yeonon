@@ -84,9 +84,10 @@ GA4 관리 → 맞춤 정의에 **이벤트 범위** 맞춤 측정기준 `coupon
 4. **코드 배포**: main에 push → Vercel
    - 예약 화면이 `bookings.coupon_name`을 읽으므로 **반드시 28번을 먼저 실행한다**.
    - dev 미리보기도 같은 DB를 쓴다.
-5. `/admin/promotions`에서 기존 **'Early member' 100% 프로모션을 끄고**, 바로 **MEMBER100 캠페인을 켠다**.
-   - 순서가 중요하다. Early member가 켜져 있으면 쿠폰이 이득이 아니어서 쓰이지 않는다.
-   - Early member를 끈 뒤 쿠폰이 없는 회원은 정가로 요청하게 된다.
+5. `/admin/promotions`에서 **MEMBER100 캠페인만 켠다**.
+   - **Early member는 끄지 않는다 — 2027-01-01 자동 종료(29번)**. 약관 제10조가 종료 30일 전 공지를 약속하므로,
+     2026-12-15 전 가입자에게 2027-01-01 0시(KST)까지 적용되고 저절로 끝난다 (docs/legal-2026-12-15.md).
+   - 얼리 멤버(100%)는 쿠폰이 더 이득이 아니어서 쿠폰이 쓰이지 않고 남는다. 쿠폰은 사실상 12-15 이후 가입자용이다.
 6. GA4 맞춤 측정기준 `coupon_code`, `result`를 등록한다.
 
 ## 검증 쿼리
@@ -103,7 +104,7 @@ select tgname from pg_trigger where tgname = 'bookings_coupon_restore';
 select jobname, schedule from cron.job where jobname = 'yeonon-expire-coupons';
 -- 공개 정보 (state: off)
 select public.coupon_campaign_public('MEMBER100');
--- Early member는 그대로 켜져 있어야 한다 (5단계에서 관리자가 끈다)
+-- Early member는 그대로 켜져 있어야 한다 (끄지 않는다 — 29번이 기간으로 끝낸다)
 select name, discount_rate, is_active from public.promotions;
 ```
 

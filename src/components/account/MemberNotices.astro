@@ -1,0 +1,77 @@
+---
+/**
+ * 로그인 회원 상단 공지 배너 (여행자 화면, 영어) — docs/legal-2026-12-15.md.
+ *   1) 약관·방침 개정: 새 시행일 전까지 (그 뒤에는 /account/consent가 다시 동의를 받는다)
+ *   2) 얼리 멤버 할인 종료: 할인이 끝나기 전까지, 얼리 멤버에게만
+ * 각각 닫을 수 있고(localStorage, 공지마다 다른 키), 날짜가 지나면 저절로 숨는다.
+ * 피드·루트 상세는 CDN에 캐시되는 공개 화면이라 서버는 언제나 숨긴 배너를 그리고, 보여 줄지는 브라우저가 정한다:
+ *   로그인 쿠키(sb-…-auth-token)가 있을 때만 /api/notices를 묻는다 — 비회원은 요청도 없다 (홈 쿠폰 팝업과 겹치지 않게).
+ */
+import Icon from '../Icon.astro';
+import { EARLY_MEMBER, LEGAL, legalDate } from '../../config/legal';
+
+const effective = new Date(`${LEGAL.termsVersion}T00:00:00Z`).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' });
+const earlyEnd = legalDate(EARLY_MEMBER.endsAt.slice(0, 10), 'en').replace(/^(\w{3})\w*/, '$1');
+const bar = 'border-b border-hairline bg-on-blue-soft text-ink';
+const row = 'container-page flex items-start gap-3 py-2.5 text-[0.875rem] leading-snug md:items-center';
+const close = 'inline-flex size-9 shrink-0 items-center justify-center rounded-full text-stone hover:bg-ink/5 hover:text-ink -my-1.5';
+const link = 'font-semibold text-on-blue underline underline-offset-2';
+---
+<div data-member-notices>
+  <div class={bar} data-notice="legal" role="region" aria-label="Terms update" hidden>
+    <div class={row}>
+      <p class="min-w-0 flex-1">
+        Our Terms and Privacy Policy are updated on {effective} — coupons, member roles and analytics.
+        Read what changed: <a href="/terms#en-10" class={link}>Terms</a> · <a href="/privacy#en-cookies" class={link}>Privacy</a>
+      </p>
+      <button type="button" class={close} data-notice-close aria-label="Dismiss terms update notice"><Icon name="x" class="size-4" /></button>
+    </div>
+  </div>
+  <div class={bar} data-notice="early" role="region" aria-label="Early member pricing" hidden>
+    <div class={row}>
+      <p class="min-w-0 flex-1">Early member pricing ends on {earlyEnd}. Bookings confirmed before then keep their price.</p>
+      <button type="button" class={close} data-notice-close aria-label="Dismiss early member notice"><Icon name="x" class="size-4" /></button>
+    </div>
+  </div>
+</div>
+
+<script>
+  import { NOTICE_KEYS, NOTICES_END, type MemberNoticeInfo } from '../../lib/notices';
+
+  const root = document.querySelector<HTMLElement>('[data-member-notices]');
+  const signedIn = /(?:^|;\s*)sb-[^=]*-auth-token(?:\.\d+)?=/.test(document.cookie);
+  if (root && signedIn && Date.now() < NOTICES_END.getTime()) {
+    const read = (k: string) => {
+      try {
+        return localStorage.getItem(k);
+      } catch {
+        return null;
+      }
+    };
+    const save = (k: string) => {
+      try {
+        localStorage.setItem(k, '1');
+      } catch {
+        /* 저장할 수 없는 브라우저 — 다음 화면에서 다시 보일 수 있다 */
+      }
+    };
+    const kinds = Object.keys(NOTICE_KEYS) as (keyof MemberNoticeInfo)[];
+    if (kinds.some((k) => !read(NOTICE_KEYS[k]))) {
+      fetch('/api/notices', { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+        .then((r) => (r.ok ? (r.json() as Promise<MemberNoticeInfo>) : null))
+        .catch(() => null)
+        .then((info) => {
+          if (!info) return;
+          for (const k of kinds) {
+            const el = root.querySelector<HTMLElement>(`[data-notice="${k}"]`);
+            if (!el || !info[k] || read(NOTICE_KEYS[k])) continue;
+            el.hidden = false;
+            el.querySelector('[data-notice-close]')?.addEventListener('click', () => {
+              save(NOTICE_KEYS[k]);
+              el.hidden = true;
+            });
+          }
+        });
+    }
+  }
+</script>

@@ -3,6 +3,8 @@
  * 약관·개인정보처리방침 다시 동의. 회원이 동의한 시행일(profiles.terms_version·privacy_version)이
  * 지금 문서(src/config/legal.ts)와 다르면 미들웨어가 회원 영역 대신 이 화면으로 보낸다.
  * 저장은 DB 함수 accept_legal_update. 여행자는 영어, 지기는 한국어.
+ * 시행일(0시, 한국 시간)부터 받는다 — 그 전에는 공지 배너만 (needsLegalConsent, components/account/MemberNotices.astro).
+ * 바뀐 내용 요약은 LEGAL.history의 이번 시행일 줄을 그대로 보여 준다.
  */
 import BaseLayout from '../../layouts/BaseLayout.astro';
 import Notice from '../../components/account/Notice.astro';
@@ -41,6 +43,8 @@ if (Astro.request.method === 'POST') {
 
 const firstTime = !profile.terms_version;
 const date = legalDate(LEGAL.termsVersion, ko ? 'ko' : 'en');
+const versions: string[] = [LEGAL.termsVersion, LEGAL.privacyVersion];
+const change = LEGAL.history.find((h) => versions.includes(h.date));
 const box = 'flex cursor-pointer items-start gap-3 rounded-2xl border border-border bg-surface p-4 has-checked:border-brand has-checked:bg-brand-soft';
 const checkbox = 'mt-1 size-[18px] shrink-0 cursor-pointer accent-brand';
 const link = 'font-semibold underline underline-offset-2';
@@ -57,6 +61,16 @@ const link = 'font-semibold underline underline-offset-2';
         {ko ? `${date}부터 적용돼요. 계속 이용하려면 아래 내용을 확인하고 동의해 주세요.`
             : `They apply from ${date}. To keep using YEONON, please read them and agree below.`}
       </p>
+      {!firstTime && change && (
+        <div class="mt-6 rounded-2xl border border-border bg-surface p-5">
+          <h2 class="text-base font-bold">{ko ? '바뀐 내용' : "What's changed"}</h2>
+          <p class="mt-2 text-sm text-muted">{ko ? change.ko : change.en}</p>
+          <p class="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm">
+            <a href={ko ? '/terms#ko-10' : '/terms#en-10'} target="_blank" rel="noopener" class={link}>{ko ? '이용약관 전문' : 'Read the Terms'}</a>
+            <a href={ko ? '/privacy#ko-cookies' : '/privacy#en-cookies'} target="_blank" rel="noopener" class={link}>{ko ? '개인정보처리방침 전문' : 'Read the Privacy notice'}</a>
+          </p>
+        </div>
+      )}
 
       <form method="post" class="mt-8 space-y-3" novalidate>
         {error && <Notice tone="error">{error}</Notice>}

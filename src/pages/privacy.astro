@@ -12,10 +12,14 @@
  *   보관 기간: LEGAL.retention (= chat_settings.retention_months, data_retention 기본값)
  *   AI로 보내는 내용: src/lib/recommend/engine.ts(추천), src/lib/ai/routeEmbedding.ts(루트 임베딩), src/lib/ai/translate.ts(번역)
  *   처리 위탁·국외 이전 표: LEGAL.processors (확인 필요한 칸은 TODO → 화면에 '확인 중')
+ *   쿠폰: user_coupons(28) / 얼리 멤버 범위: 29 (가입 기준 시각·종료 시각 — LEGAL·EARLY_MEMBER)
+ *   이용 분석(Google Analytics 4): components/Analytics.astro(태그·사용자 속성), config/analytics.ts(운영 주소),
+ *     scripts/analytics.ts·lib/analytics.ts(이벤트). 보관 기간 LEGAL.retention.analyticsMonths = GA4 관리 화면의 데이터 보관 값
  */
 import LegalDoc from '../components/legal/LegalDoc.astro';
 import { LEGAL, legalDate, legalValue } from '../config/legal';
 import { SITE } from '../config/site';
+import { GA_HOSTNAME } from '../config/analytics';
 
 const r = LEGAL.retention;
 const o = LEGAL.privacyOfficer;
@@ -55,9 +59,15 @@ const COLLECTED: { cat: L; items: L; purpose: L; keep: L }[] = [
   },
   {
     cat: { ko: '매칭 요청·예약 기록', en: 'Requests and bookings' },
-    items: { ko: '루트·시간, 인원, 요청 메모, 진행 기록(요청·수락·거절·만료·취소·완료 시각과 사유), 가격 기록(정가·할인율·최종 0원), 추천에서 왔는지 여부', en: 'Route and time, group size, request note, status history (request, acceptance, decline, expiry, cancellation and completion times and reasons), price record (list price, discount, final ₩0), whether it came from a recommendation' },
+    items: { ko: '루트·시간, 인원, 요청 메모, 진행 기록(요청·수락·거절·만료·취소·완료 시각과 사유), 가격 기록(정가·적용된 할인이나 쿠폰·할인율·최종 금액 — 결제는 없음), 추천에서 왔는지 여부', en: 'Route and time, group size, request note, status history (request, acceptance, decline, expiry, cancellation and completion times and reasons), price record (list price, the discount or coupon applied, discount rate and final price — there is no payment), whether it came from a recommendation' },
     purpose: { ko: '매칭 진행·알림, 분쟁 대응, 품질 지표(수락률·응답 시간)', en: 'Running the match and notifications, handling disputes, quality metrics' },
     keep: { ko: '여행자나 지기 중 한쪽이 탈퇴하면 즉시 삭제', en: 'Deleted immediately when either the traveler or the jigi deletes their account' },
+  },
+  {
+    cat: { ko: '쿠폰', en: 'Coupons' },
+    items: { ko: '받은 쿠폰, 받은 시각, 사용 기한, 상태(사용 가능·사용함·만료), 사용한 매칭 요청과 사용 시각', en: 'Coupons you received, when you received them, expiry date, status (ready, used, expired), and the request it was used on and when' },
+    purpose: { ko: '쿠폰 발급·사용·되돌리기, 계정당 1장 확인, 부정 사용 방지', en: 'Issuing, using and returning coupons, checking one per account, preventing misuse' },
+    keep: { ko: '탈퇴 시 즉시 삭제', en: 'Deleted immediately when you delete your account' },
   },
   {
     cat: { ko: '채팅', en: 'Chat' },
@@ -102,9 +112,15 @@ const COLLECTED: { cat: L; items: L; purpose: L; keep: L }[] = [
     keep: { ko: '쿠키: 로그아웃하거나 만료되면 삭제 / 접속 기록: 호스팅·데이터베이스 업체의 보관 정책에 따름 (아래 위탁 표)', en: 'Cookies: removed when you sign out or they expire / Access logs: under our hosting and database providers’ policies (see the table below)' },
   },
   {
+    cat: { ko: '서비스 이용 분석 (Google Analytics 4)', en: 'Usage analytics (Google Analytics 4)' },
+    items: { ko: '방문한 페이지, 서비스 이용 이벤트(가입·로그인·매칭 요청·화면 모드 전환·쿠폰 받기·쿠폰 사용 등), 기기·브라우저 정보, IP 주소 기반의 대략적인 위치, 가명 식별자(분석 쿠키) / 회원이면 화면 모드·지기 권한·지기 상태. 이름·이메일·전화번호 같은 개인 식별 정보는 보내지 않습니다.', en: 'Pages visited, in-service events (sign-up, sign-in, match requests, switching screens, getting and using coupons, etc.), device and browser, approximate location based on IP address, a pseudonymous ID (analytics cookie) / for members, the screen mode, jigi access and jigi status. We never send personal identifiers such as your name, email or phone number.' },
+    purpose: { ko: '서비스 이용 통계·개선', en: 'Usage statistics and improving the Service' },
+    keep: { ko: `${r.analyticsMonths}개월 뒤 자동 삭제 (Google Analytics 데이터 보관 설정)`, en: `Deleted automatically after ${r.analyticsMonths} months (Google Analytics data retention setting)` },
+  },
+  {
     cat: { ko: '사전 등록 대기자 명단 (정식 오픈 전 폼)', en: 'Pre-launch waitlist (forms before launch)' },
     items: { ko: '여행자: 연락 방법·연락처(이메일·WhatsApp·인스타그램), 국적, 알게 된 경로, 추천인(선택), 관심사, 제출 시각, 유입 경로(UTM) / 지기 사전 신청: 이름, 휴대폰, 이메일, 나이대, 성수동과의 관계, 외국어, 활동 가능 시간, 자기소개, 인스타그램·추천인(선택), 취향·코스', en: 'Travelers: contact method and contact (email, WhatsApp or Instagram), nationality, how you heard about us, referrer (optional), interests, time, source (UTM tags) / Jigi pre-applications: name, mobile, email, age group, connection to Seongsu, languages, availability, introduction, Instagram and referrer (optional), interests and course' },
-    purpose: { ko: '출시 안내·가입 초대, 같은 이메일로 가입하면 회원과 연결하고 얼리 멤버 혜택 적용 (자동으로 가입시키지 않음)', en: 'Launch news and invitations; if you sign up with the same email we link it to your account and apply early member benefits (we never sign you up automatically)' },
+    purpose: { ko: '출시 안내·가입 초대, 같은 이메일로 가입하면 회원과 연결 (2026년 12월 15일 전에 가입했으면 얼리 멤버 혜택 적용, 자동으로 가입시키지 않음)', en: 'Launch news and invitations; if you sign up with the same email we link it to your account (and apply early member benefits if you joined before December 15, 2026). We never sign you up automatically' },
     keep: { ko: `연온 데이터베이스로 옮긴 명단은 옮긴 날부터 ${r.waitlistMonths}개월 뒤 자동 삭제 / 원본 Google 시트: ${legalValue('TODO: 시트 삭제 시점 확정')}. 삭제 요청 시 즉시 삭제`, en: `Lists moved into our database are deleted ${r.waitlistMonths} months after the move / The original Google Sheet: to be confirmed. Deleted right away on request` },
   },
 ];
@@ -178,8 +194,15 @@ const officerName = legalValue(o.name);
     <h2 id="ko-age">8. 만 18세 미만</h2>
     <p>서비스는 만 18세 이상만 가입할 수 있으며, 만 14세 미만 아동의 개인정보는 수집하지 않습니다. 만 18세 미만이 가입한 사실을 알게 되면 계정을 정지하고 정보를 삭제합니다.</p>
 
-    <h2 id="ko-cookies">9. 쿠키</h2>
-    <p>로그인을 유지하기 위한 세션 쿠키와 로그인 과정의 보안용 임시 쿠키만 씁니다. 광고·분석용 쿠키나 분석 도구는 쓰지 않습니다. 브라우저 설정에서 쿠키를 막을 수 있지만, 그러면 로그인이 필요한 기능을 쓸 수 없습니다.</p>
+    <h2 id="ko-cookies">9. 쿠키와 이용 분석</h2>
+    <ul>
+      <li><b>로그인 쿠키</b>: 로그인을 유지하기 위한 세션 쿠키와 로그인 과정의 보안용 임시 쿠키를 씁니다. 브라우저 설정에서 막을 수 있지만, 그러면 로그인이 필요한 기능을 쓸 수 없습니다.</li>
+      <li><b>이용 분석</b>: 서비스 이용 현황을 파악하고 개선하려고 Google Analytics 4를 씁니다. 운영 주소({GA_HOSTNAME})에서만 분석 쿠키(_ga, _ga_&lt;ID&gt;)를 저장합니다. 서버에서 끝난 일(가입·로그인·매칭 요청 등)을 분석 도구에 한 번 전달하려고 잠깐 쓰는 쿠키(yeonon_ga_evt)도 있으며, 다음 화면에서 읽으면 바로 지우고 늦어도 10분 뒤 사라집니다.</li>
+      <li><b>분석에 쓰는 정보</b>: 방문한 페이지, 서비스 이용 이벤트(가입·로그인·매칭 요청·화면 모드 전환·쿠폰 받기·쿠폰 사용 등), 기기·브라우저 정보, IP 주소 기반의 대략적인 위치, 가명 식별자. 회원이면 화면 모드·지기 권한·지기 상태(사용자 속성)를 함께 보냅니다. <b>이름·이메일·전화번호 같은 개인 식별 정보는 보내지 않습니다.</b></li>
+      <li><b>보관 기간</b>: {r.analyticsMonths}개월. 그 뒤 Google Analytics에서 자동으로 삭제됩니다.</li>
+      <li><b>거부 방법</b>: 브라우저 설정에서 쿠키를 막거나, Google 애널리틱스 차단 부가기능(<a href="https://tools.google.com/dlpage/gaoptout" target="_blank" rel="noopener">tools.google.com/dlpage/gaoptout</a>)을 설치하면 분석에서 빠집니다. 분석을 거부해도 서비스 이용에는 지장이 없습니다.</li>
+      <li>광고용 쿠키는 쓰지 않습니다.</li>
+    </ul>
 
     <h2 id="ko-security">10. 안전성 확보 조치</h2>
     <p>모든 통신은 암호화(HTTPS)하고, 데이터베이스의 모든 표에 접근 권한 규칙(행 수준 보안)을 적용해 본인과 권한 있는 사람만 읽을 수 있게 합니다. 서버 전용 키는 브라우저에 노출하지 않고, 관리자 권한은 최소한으로 부여하며 조치 기록을 남깁니다.</p>
@@ -264,8 +287,15 @@ const officerName = legalValue(o.name);
     <h2 id="en-age">8. Under 18s</h2>
     <p>You must be 18 or older to use the Service, and we don't collect information from children under 14. If we learn that someone under 18 has signed up, we'll suspend the account and delete their information.</p>
 
-    <h2 id="en-cookies">9. Cookies</h2>
-    <p>We use only a session cookie to keep you signed in and a temporary security cookie during sign-in. We don't use advertising or analytics cookies or tools. You can block cookies in your browser, but then you can't use features that need sign-in.</p>
+    <h2 id="en-cookies">9. Cookies and analytics</h2>
+    <ul>
+      <li><b>Sign-in cookies</b>: we use a session cookie to keep you signed in and a temporary security cookie during sign-in. You can block them in your browser, but then you can't use features that need sign-in.</li>
+      <li><b>Analytics</b>: we use Google Analytics 4 to understand how the Service is used and improve it. Analytics cookies (_ga, _ga_&lt;ID&gt;) are stored only on our live site ({GA_HOSTNAME}). We also use a short-lived cookie (yeonon_ga_evt) to pass one completed action (such as sign-up, sign-in or a match request) from our server to the analytics tool; it's removed on the next page you open and expires within 10 minutes at the latest.</li>
+      <li><b>What analytics uses</b>: pages visited, in-service events (sign-up, sign-in, match requests, switching screens, getting and using coupons, etc.), device and browser, approximate location based on IP address, and a pseudonymous ID. For members we also send the screen mode, jigi access and jigi status (user properties). <b>We never send personal identifiers such as your name, email or phone number.</b></li>
+      <li><b>Retention</b>: {r.analyticsMonths} months, after which Google Analytics deletes it automatically.</li>
+      <li><b>How to opt out</b>: block cookies in your browser or install the Google Analytics opt-out browser add-on (<a href="https://tools.google.com/dlpage/gaoptout" target="_blank" rel="noopener">tools.google.com/dlpage/gaoptout</a>). Opting out doesn't affect your use of the Service.</li>
+      <li>We don't use advertising cookies.</li>
+    </ul>
 
     <h2 id="en-security">10. How we protect your information</h2>
     <p>All traffic is encrypted (HTTPS). Every database table has access rules (row-level security) so only you and authorized people can read it. Server keys are never exposed to browsers, admin access is kept to a minimum, and admin actions are logged.</p>

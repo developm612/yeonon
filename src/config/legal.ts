@@ -8,13 +8,18 @@
  *   - 문서 내용을 바꾸면 여기 날짜를 새 시행일로 바꾸고 history에 한 줄 더한다.
  *     → 다음 접속 때 모든 회원에게 /account/consent에서 다시 동의를 받는다 (src/middleware.ts).
  *   - 오타 수정처럼 동의를 다시 받을 필요가 없으면 날짜를 바꾸지 않는다.
+ *   - 다시 동의는 시행일 0시(한국 시간)부터 받는다 (needsLegalConsent). 시행일 전에 배포하면 그동안은
+ *     로그인 회원에게 공지 배너만 보이고(components/account/MemberNotices.astro), /terms·/privacy는 새 문서를 미리 보여 준다.
  */
 import { SITE } from './site';
 
+/** Google Analytics 4 데이터 보관 기간(개월). ⚠️ GA4 관리 화면(관리 → 데이터 설정 → 데이터 보관)의 값과 맞출 것 — 바꾸면 방침 시행일도 새로 */
+const ANALYTICS_MONTHS = 14;
+
 export const LEGAL = {
-  /** TODO: 법률 검토 후 실제 시행일로 바꾼다 (바꾸면 그전에 동의한 회원은 다시 동의) */
-  termsVersion: '2026-11-11',
-  privacyVersion: '2026-11-11',
+  /** 시행일 (바꾸면 그전에 동의한 회원은 시행일부터 다시 동의 — docs/legal-2026-12-15.md) */
+  termsVersion: '2026-12-15',
+  privacyVersion: '2026-12-15',
 
   business: {
     name: SITE.operator,
@@ -47,6 +52,8 @@ export const LEGAL = {
     notificationMonths: 12,
     waitlistMonths: 12,
     translationLogDays: 2,
+    /** Google Analytics 4 (위 ANALYTICS_MONTHS) */
+    analyticsMonths: ANALYTICS_MONTHS,
   },
 
   /** 분쟁 시 관할 법원 (약관 분쟁 조항) */
@@ -93,6 +100,19 @@ export const LEGAL = {
       retention: '회원 탈퇴 또는 계정 연동 해제 시까지',
       retentionEn: 'Until you delete your account or unlink your Google account',
       transfer: 'Google 로그인 시 암호화 전송',
+    },
+    {
+      name: 'Google LLC (이용 분석 — Google Analytics)',
+      nameEn: 'Google LLC (usage analytics — Google Analytics)',
+      country: '미국',
+      countryEn: 'USA',
+      items: '방문한 페이지, 서비스 이용 이벤트, 기기·브라우저 정보, IP 주소 기반 대략적 위치, 가명 식별자(쿠키), 회원이면 화면 모드·지기 권한·지기 상태 (이름·이메일·전화번호는 보내지 않음)',
+      itemsEn: 'Pages visited, in-service events, device and browser, approximate location from IP address, a pseudonymous ID (cookie), and for members the screen mode, jigi access and jigi status (never your name, email or phone number)',
+      purpose: '서비스 이용 통계·개선',
+      purposeEn: 'Usage statistics and improving the Service',
+      retention: `${ANALYTICS_MONTHS}개월`,
+      retentionEn: `${ANALYTICS_MONTHS} months`,
+      transfer: '웹사이트 이용 시 암호화 전송',
     },
     {
       name: 'Anthropic PBC',
@@ -146,6 +166,11 @@ export const LEGAL = {
 
   /** 변경 이력 (최신이 위) */
   history: [
+    {
+      date: '2026-12-15',
+      ko: '쿠폰 조항 추가, 회원 역할(여행자·지기) 구조 반영, Google Analytics 4 이용 안내 추가, 얼리 멤버 할인 적용 범위 변경',
+      en: 'Added coupon terms, updated member roles (traveler and jigi), added a Google Analytics 4 notice, changed the scope of early member pricing',
+    },
     { date: '2026-11-11', ko: '회원 서비스(로그인·루트·매칭·채팅·후기·AI 추천) 기준으로 전면 개정 (초안)', en: 'Rewritten for the member service: sign-in, routes, matching, chat, reviews and AI recommendations (draft)' },
     { date: '2026-10-01', ko: '사전 등록(대기자·지기 신청 폼) 안내 게시', en: 'Pre-launch waitlist and jigi application notice' },
   ],
@@ -163,6 +188,28 @@ export function legalDate(iso: string, lang: 'ko' | 'en') {
     : new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-US', { timeZone: 'UTC', year: 'numeric', month: 'long', day: 'numeric' });
 }
 
-/** 회원이 동의한 버전이 지금 문서와 같은지 (다르면 다시 동의) */
-export const needsLegalConsent = (p: { terms_version?: string | null; privacy_version?: string | null }) =>
-  p.terms_version !== LEGAL.termsVersion || p.privacy_version !== LEGAL.privacyVersion;
+/** 'YYYY-MM-DD' 시행일의 0시(한국 시간) */
+export const legalEffectiveAt = (iso: string) => new Date(`${iso}T00:00:00+09:00`);
+
+/**
+ * 다시 동의를 받을 회원인가: 동의한 버전이 지금 문서와 다르고, 그 문서의 시행일이 됐으면.
+ * 시행일 전에는 공지(배너)만 하고 그전 동의로 계속 이용한다. 한 번도 동의한 적 없는 회원(terms_version 없음)은 바로 받는다.
+ */
+export function needsLegalConsent(p: { terms_version?: string | null; privacy_version?: string | null }, now = new Date()) {
+  if (!p.terms_version || !p.privacy_version) return true;
+  const due = (agreed: string, current: string) => agreed !== current && now >= legalEffectiveAt(current);
+  return due(p.terms_version, LEGAL.termsVersion) || due(p.privacy_version, LEGAL.privacyVersion);
+}
+
+/** 바뀐 문서의 시행일 전인가 (로그인 회원에게 개정 공지 배너를 보이는 기간) */
+export const legalUpdatePending = (now = new Date()) =>
+  now < legalEffectiveAt(LEGAL.termsVersion) || now < legalEffectiveAt(LEGAL.privacyVersion);
+
+/**
+ * 얼리 멤버 (마이그레이션 29번 early_member_signup_cutoff()·early_member_ends_at()과 같은 값이어야 한다).
+ *   signupCutoff 전에 가입한 회원만 얼리 멤버, 할인은 endsAt에 끝난다. 약관 제10조 문구도 이 날짜를 쓴다.
+ */
+export const EARLY_MEMBER = {
+  signupCutoff: '2026-12-15T00:00:00+09:00',
+  endsAt: '2027-01-01T00:00:00+09:00',
+} as const;

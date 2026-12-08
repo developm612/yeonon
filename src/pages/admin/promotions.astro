@@ -7,7 +7,7 @@
  *     — admin_save_booking_settings. 바꾼 값은 새 요청부터 적용된다.
  *   쿠폰 캠페인(28번, docs/coupons.md): 켜기/끄기·선착순 한도·받기 기간 — admin_save_coupon_campaign (audit_log 기록).
  *     받은 수·사용 수·만료·남은 수, 받은 회원(표시 이름만 — 이메일은 CSV '민감 항목 포함'일 때만).
- *     오픈 순서: 'Early member' 프로모션 끄기 → 바로 MEMBER100 켜기 (쿠폰과 프로모션은 합산하지 않고 큰 쪽만 적용되므로).
+ *     오픈: MEMBER100만 켠다. 'Early member'는 끄지 않는다 — 2026-12-15 전 가입자에게 2027-01-01 0시까지 자동 적용 (29번, docs/legal-2026-12-15.md).
  * 날짜·시각은 한국 시간으로 입력한다.
  */
 import BaseLayout from '../../layouts/BaseLayout.astro';
@@ -187,7 +187,7 @@ const input = 'mt-1 block h-11 w-full rounded-xl border border-border bg-surface
       {error && <Notice tone="error" class="mt-6">{error}</Notice>}
 
       <h2 id="coupons" class="mt-10 scroll-mt-20 text-lg font-bold">쿠폰 캠페인</h2>
-      <p class="mt-1 text-sm text-muted">여행자가 <a href="/coupons" class="underline underline-offset-2">/coupons</a>(또는 홈 팝업)에서 받고, 루트를 요청할 때 씁니다. 쿠폰과 프로모션은 합산하지 않고 할인이 큰 쪽 하나만 적용돼요 — 'Early member' 100%가 켜져 있으면 쿠폰은 쓰이지 않고 남아요. 오픈할 때는 Early member를 먼저 끄고 바로 쿠폰을 켜 주세요.</p>
+      <p class="mt-1 text-sm text-muted">여행자가 <a href="/coupons" class="underline underline-offset-2">/coupons</a>(또는 홈 팝업)에서 받고, 루트를 요청할 때 씁니다. 쿠폰과 프로모션은 합산하지 않고 할인이 큰 쪽 하나만 적용돼요 — 얼리 멤버(100%)에게는 쿠폰이 쓰이지 않고 남아요. 'Early member' 프로모션은 끄지 마세요: 2026년 12월 15일 전 가입자에게만 2027년 1월 1일 0시까지 자동으로 적용되고 끝나요.</p>
       {!couponsReady ? (
         <p class="mt-4 text-muted">쿠폰 기능을 쓰려면 Supabase에서 SQL 28번을 먼저 실행해 주세요.</p>
       ) : (
@@ -254,7 +254,7 @@ const input = 'mt-1 block h-11 w-full rounded-xl border border-border bg-surface
       )}
 
       <h2 class="mt-10 text-lg font-bold">프로모션</h2>
-      <p class="mt-1 text-sm text-muted">얼리 멤버: 지금은 가입하면 자동으로 얼리 멤버예요 (profiles.early_member). 여러 프로모션이 맞으면 할인율이 가장 큰 것 하나만 적용돼요.</p>
+      <p class="mt-1 text-sm text-muted">얼리 멤버: 2026년 12월 15일 0시 전에 가입한 회원만, 2027년 1월 1일 0시(한국 시간)까지예요 (profiles.early_member·early_member_until, 29번). 그 뒤 가입자는 쿠폰으로 할인받아요. 여러 프로모션이 맞으면 할인율이 가장 큰 것 하나만 적용돼요.</p>
       <ul class="mt-4 space-y-4">
         {[...list, null].map((p) => (
           <li class="card p-5">

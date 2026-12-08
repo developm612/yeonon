@@ -9,6 +9,7 @@ import '../styles/global.css';
 import AppTopBar from '../components/ui/AppTopBar.astro';
 import TabBar from '../components/ui/TabBar.astro';
 import Analytics from '../components/Analytics.astro';
+import MemberNotices from '../components/account/MemberNotices.astro';
 import { hasJigiRole, inArea } from '../lib/profile';
 
 interface Props {
@@ -84,6 +85,8 @@ const showTabs = Boolean(tabVariant) && tabBar;
       {lang === 'ko' ? '본문으로 건너뛰기' : 'Skip to content'}
     </a>
     <AppTopBar />
+    <!-- 로그인 회원 공지(약관 개정·얼리 멤버 종료): 여행자 화면에만, 보여 줄지는 브라우저가 정한다 -->
+    {travelerUi && !path.startsWith('/dev/') && <MemberNotices />}
     <main id="main">
       <slot />
     </main>

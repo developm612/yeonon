@@ -27,12 +27,15 @@ export interface Profile {
   /** 동의한 약관·개인정보처리방침 시행일 (src/config/legal.ts와 다르면 다시 동의) */
   terms_version: string | null;
   privacy_version: string | null;
+  /** 얼리 멤버와 할인 종료 시각 (29번: 2026-12-15 전 가입자만, 2027-01-01 0시까지) */
+  early_member: boolean;
+  early_member_until: string | null;
   status: 'active' | 'suspended' | 'deleted';
   created_at: string;
 }
 
 export const PROFILE_COLUMNS =
-  'id, roles, jigi_status, active_mode, display_name, email, avatar_url, nationality, languages, interests, marketing_opt_in, terms_agreed_at, terms_version, privacy_version, status, created_at';
+  'id, roles, jigi_status, active_mode, display_name, email, avatar_url, nationality, languages, interests, marketing_opt_in, terms_agreed_at, terms_version, privacy_version, early_member, early_member_until, status, created_at';
 
 type Who = Pick<Profile, 'roles' | 'status' | 'jigi_status' | 'terms_agreed_at'>;
 

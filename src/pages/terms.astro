@@ -8,13 +8,16 @@
  * 확정되지 않은 사업자 정보(대표자·사업자등록번호·주소·관할 법원 등)는 src/config/legal.ts에 TODO로 모여 있고,
  * 화면에는 "확인 중"으로 보인다. 시행일(버전)을 바꾸면 기존 회원에게 다시 동의를 받는다 (/account/consent).
  * 숫자(응답 기한·대기 요청 수·늦은 취소 기준)는 예약 규칙 기본값(booking_settings)과 같다 — 관리자 화면에서 바꾸면 여기도 고친다.
- * 2026-12 회원 역할 재설계(docs/member-roles.md)로 가입·역할 조항 문구를 고쳤다. 시행일(LEGAL.termsVersion)은 바꾸지 않았다 —
- *   재동의를 받을지는 운영 판단 (docs/member-roles.md '남은 일').
+ * 2026-12-15 개정 (docs/legal-2026-12-15.md): 회원 역할(26번)·쿠폰(28번)·얼리 멤버 적용 범위(29번). 시행일부터 다시 동의를 받는다.
+ *   제10조의 얼리 멤버 날짜는 LEGAL·EARLY_MEMBER(config/legal.ts)에서 온다 — DB 29번의 기준 시각과 같아야 한다.
  */
 import LegalDoc from '../components/legal/LegalDoc.astro';
-import { LEGAL, legalDate, legalValue } from '../config/legal';
+import { EARLY_MEMBER, LEGAL, legalDate, legalValue } from '../config/legal';
 
 const b = LEGAL.business;
+// 얼리 멤버: 이 날짜 전에 가입한 회원에게, 이 날짜 0시(한국 시간)까지
+const earlyJoin = EARLY_MEMBER.signupCutoff.slice(0, 10);
+const earlyEnd = EARLY_MEMBER.endsAt.slice(0, 10);
 ---
 <LegalDoc titleKo="이용약관" titleEn="Terms of Service" version={LEGAL.termsVersion}
   description="YEONON Terms of Service — how the service works, member duties, matching, cancellations, and safety. 연온 이용약관.">
@@ -102,7 +105,7 @@ const b = LEGAL.business;
 
     <h2 id="ko-10">제10조 (할인·쿠폰과 요금)</h2>
     <ol>
-      <li>루트에는 정가가 표시됩니다. 현재는 <b>얼리 멤버 할인 100%</b>가 적용되어 이용 요금은 0원이며, 서비스에는 결제 기능이 없습니다.</li>
+      <li>루트에는 정가가 표시되며, 서비스에는 아직 결제 기능이 없습니다. <b>얼리 멤버 할인(100%)</b>은 {legalDate(earlyJoin, 'ko')} 전에 가입한 회원에게 {legalDate(earlyEnd, 'ko')} 0시(한국 시간)까지 적용되며, {legalDate(earlyEnd, 'ko')} 전에 확정된 예약은 확정 당시 가격을 유지합니다. 그 밖의 회원은 쿠폰 받기 화면 등에서 안내하는 쿠폰·프로모션으로 할인을 받을 수 있습니다.</li>
       <li>얼리 멤버 대상·할인율·기간·인원 한도는 회사가 정해 화면에 안내하며, 회사는 이를 바꾸거나 할인을 끝낼 수 있습니다. 할인이 끝나거나 유료로 바뀌기 전에는 최소 30일 전에 알리고, 이미 확정된 예약에는 확정 당시 조건을 적용합니다.</li>
       <li>회사는 할인 쿠폰을 발급할 수 있습니다. 쿠폰마다 할인율·최대 할인액·발급 수량·받을 수 있는 기간·사용 기간을 쿠폰 받기 화면에 안내합니다. 쿠폰은 여행자 권한이 있는 회원이 계정당 1장씩 받을 수 있고, 선착순으로 발급하며 준비된 수량이 모두 나가면 받기가 마감됩니다.</li>
       <li>쿠폰은 받은 때부터 안내된 사용 기간(예: 2개월) 안에 쓸 수 있으며, 매칭 요청 1건에 1장만 쓸 수 있습니다. 쿠폰은 다른 할인과 함께 쓸 수 없고 할인이 더 큰 쪽 하나만 적용됩니다. 쿠폰이 더 유리하지 않으면 쿠폰은 쓰이지 않고 남습니다.</li>
@@ -154,6 +157,10 @@ const b = LEGAL.business;
 
     <h2 id="ko-17">부칙</h2>
     <p>이 약관은 {legalDate(LEGAL.termsVersion, 'ko')}부터 시행합니다.</p>
+    <h3>변경 이력</h3>
+    <ul>
+      {LEGAL.history.map((h) => <li>{legalDate(h.date, 'ko')}: {h.ko}</li>)}
+    </ul>
     <h3>사업자 정보</h3>
     <ul>
       <li>상호: {b.name} · 서비스: {b.serviceName}</li>
@@ -246,7 +253,7 @@ const b = LEGAL.business;
 
     <h2 id="en-10">10. Discounts, coupons and fees</h2>
     <ol>
-      <li>Routes show a list price. Right now an <b>early member discount of 100%</b> applies, so meetups cost ₩0, and the Service has no payment feature.</li>
+      <li>Routes show a list price. The Service has no payment feature yet. The <b>early member discount (100%)</b> applies to members who joined before {legalDate(earlyJoin, 'en')}, until 00:00 on {legalDate(earlyEnd, 'en')} (Korea time). Bookings confirmed before {legalDate(earlyEnd, 'en')} keep the price they were confirmed at. Other members can get discounts through the coupons and promotions we announce, for example on the coupon page.</li>
       <li>We set and show who qualifies, the discount rate, period and limits, and we may change or end the discount. We'll give at least 30 days' notice before the discount ends or fees start, and confirmed bookings keep the terms they were confirmed under.</li>
       <li>We may issue discount coupons. For each coupon we show the discount rate, any maximum discount, how many are available, when you can get it and how long you can use it on the coupon page. Members with traveler access can get one coupon per account. Coupons are first come, first served, and stop when they run out.</li>
       <li>You can use a coupon within the stated period after you get it (for example, 2 months), one coupon per request. Coupons can't be combined with other discounts — only the bigger discount applies. If the coupon isn't the better deal, it isn't used and stays in your account.</li>
@@ -298,6 +305,10 @@ const b = LEGAL.business;
 
     <h2 id="en-17">Effective date and company details</h2>
     <p>These terms take effect on {legalDate(LEGAL.termsVersion, 'en')}.</p>
+    <h3>Changes</h3>
+    <ul>
+      {LEGAL.history.map((h) => <li>{legalDate(h.date, 'en')}: {h.en}</li>)}
+    </ul>
     <ul>
       <li>Company: {b.name} · Service: {b.serviceName}</li>
       <li>Representative: {legalValue(b.representative, 'en')} · Business registration no.: {legalValue(b.registrationNumber, 'en')}</li>
