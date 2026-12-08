@@ -101,7 +101,7 @@ const jigiName = booking?.jigi_name ?? host?.display_name ?? 'Your jigi';
               { icon: 'users', k: 'Group', v: `${booking.party_size} ${booking.party_size === 1 ? 'person' : 'people'}` },
               { icon: 'pin', k: "Where you'll meet", v: `${booking.meeting_area ? `${areaName(booking.meeting_area, 'en')}, ` : ''}${booking.meeting_point_note ?? 'Shared in chat'}` },
               { icon: 'user', k: 'Your local friend', v: jigiName },
-              { icon: 'bag', k: 'Price', v: priceText(booking.list_price, booking.final_price, booking.promotion_name) },
+              { icon: 'bag', k: 'Price', v: priceText(booking.list_price, booking.final_price, booking.coupon_name ?? booking.promotion_name) },
             ].map((row) => (
               <div class="flex items-start gap-3 py-3.5">
                 <dt class="t-small flex w-40 shrink-0 items-center gap-2 font-normal text-stone"><Icon name={row.icon as 'clock'} class="size-[18px]" />{row.k}</dt>

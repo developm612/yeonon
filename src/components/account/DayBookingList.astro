@@ -46,7 +46,7 @@ const cancelText = (b: BookingRow) => {
             {!hideRoute && <span class="truncate font-bold">{b.route_title}</span>}
             {b.late_cancel && <span class="text-xs font-semibold text-[#8A1C1C]">24시간 이내 취소</span>}
           </span>
-          <span class="mt-1 block text-text">{b.party_size}명 · {b.traveler_name || '여행자'} · {priceText(b.list_price, b.final_price, b.promotion_name)}</span>
+          <span class="mt-1 block text-text">{b.party_size}명 · {b.traveler_name || '여행자'} · {priceText(b.list_price, b.final_price, b.coupon_name ?? b.promotion_name)}</span>
           <span class="mt-0.5 block text-xs text-muted tabular-nums">
             요청 {kstWhen(b.created_at, 'ko')}
             {b.responded_at && ` · 응답 ${kstWhen(b.responded_at, 'ko')}`}

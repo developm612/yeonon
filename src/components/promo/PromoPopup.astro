@@ -1,0 +1,105 @@
+---
+/**
+ * 홈(/) 첫 방문 쿠폰 팝업 (docs/coupons.md). 켜기/끄기·캠페인 코드는 config/promo.ts.
+ * 홈은 CDN에 캐시되는 공개 화면이라 서버는 언제나 같은 (닫힌) 팝업을 그리고, 보여 줄지는 브라우저가 정한다:
+ *   /api/coupons/status → 캠페인이 열려 있고(open) · 이 계정이 아직 안 받았고 · 관리자·지기 모드가 아니고
+ *   · 오늘 'Don't show again today'를 누르지 않았으면(localStorage, 한국 날짜 키) 약 1초 뒤에 연다. 비로그인도 보인다.
+ * 모양은 BottomSheet (모바일 아래 시트, PC 가운데 창). <dialog>라 Esc·포커스 가두기가 기본이고, 바깥을 누르면 닫힌다.
+ * 닫히면 열기 전에 포커스가 있던 곳으로 돌려보낸다.
+ * GA4: promo_popup_view / promo_popup_click / promo_popup_dismiss { today } — 개인 정보 없음.
+ */
+import BottomSheet from '../ui/BottomSheet.astro';
+import Icon from '../Icon.astro';
+import { PROMO } from '../../config/promo';
+import { CLAIM_RETURN } from '../../lib/coupons';
+---
+{PROMO.popup && (
+  <BottomSheet id="promo-sheet" title="A coupon for you">
+    <div data-promo data-code={PROMO.couponCode} data-delay={PROMO.popupDelayMs}>
+      <div class="flex items-start gap-4" id="promo-sheet-desc">
+        <span class="inline-flex size-12 shrink-0 items-center justify-center rounded-full bg-on-blue text-white" aria-hidden="true"><Icon name="ticket" class="size-6" /></span>
+        <div class="min-w-0">
+          <p class="t-title" data-promo-title>Member coupon</p>
+          <p class="t-small mt-1 font-semibold text-on-blue" data-promo-left></p>
+          <p class="t-small mt-1 font-normal text-stone">Use within <span data-promo-valid>2 months</span> after you get it. One per account.</p>
+        </div>
+      </div>
+      <div class="mt-6 grid gap-2">
+        <a href={CLAIM_RETURN} class="inline-flex min-h-[52px] w-full items-center justify-center rounded-control bg-on-blue px-6 text-[1.0625rem] font-semibold text-white hover:bg-on-blue-hover" data-promo-go>Get my coupon</a>
+        <button type="button" data-sheet-close class="inline-flex min-h-[52px] w-full items-center justify-center rounded-control border border-hairline bg-paper px-6 text-[1.0625rem] font-semibold text-ink hover:border-ink">Maybe later</button>
+      </div>
+      <label class="t-small mt-4 flex min-h-11 cursor-pointer items-center gap-2.5 font-normal text-stone">
+        <input type="checkbox" class="size-[18px] shrink-0 cursor-pointer accent-on-blue" data-promo-today /> Don't show again today
+      </label>
+    </div>
+  </BottomSheet>
+)}
+
+<script>
+  import { track } from '../../scripts/analytics';
+  import { kstToday, offLabel, promoHideKey, shouldShowPromo, validFor, type CouponStatusInfo } from '../../lib/coupons';
+
+  const box = document.querySelector<HTMLElement>('[data-promo]');
+  const sheet = document.getElementById('promo-sheet') as HTMLDialogElement | null;
+  if (box && sheet && typeof sheet.showModal === 'function') {
+    sheet.setAttribute('aria-describedby', 'promo-sheet-desc');
+    const code = box.dataset.code!;
+    const today = kstToday();
+    const KEY = promoHideKey(code);
+    const hiddenToday = () => {
+      try {
+        return localStorage.getItem(KEY) === today;
+      } catch {
+        return false;
+      }
+    };
+    const hideToday = () => {
+      try {
+        localStorage.setItem(KEY, today);
+      } catch {
+        /* 저장할 수 없는 브라우저(사생활 보호 모드 등) — 오늘 다시 보일 수 있다 */
+      }
+    };
+
+    if (!hiddenToday()) {
+      const started = performance.now();
+      fetch('/api/coupons/status', { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+        .then((r) => (r.ok ? (r.json() as Promise<CouponStatusInfo>) : null))
+        .catch(() => null)
+        .then((s) => {
+          if (!shouldShowPromo(s, hiddenToday())) return;
+          const c = s!.campaign!;
+          box.querySelector('[data-promo-title]')!.textContent = `${offLabel(c)} · Member coupon`;
+          box.querySelector('[data-promo-left]')!.textContent = `First ${c.total_limit} people only · ${c.remaining} left`;
+          box.querySelector('[data-promo-valid]')!.textContent = validFor(c);
+          const wait = Math.max(0, Number(box.dataset.delay ?? 1000) - (performance.now() - started));
+          setTimeout(open, wait);
+        });
+    }
+
+    let opener: Element | null = null;
+    let clicked = false;
+    function open() {
+      // 다른 시트(예: 다른 창)가 열려 있거나 이미 닫기로 했으면 띄우지 않는다
+      if (sheet!.open || document.querySelector('dialog[open]') || hiddenToday()) return;
+      opener = document.activeElement;
+      sheet!.showModal();
+      // 첫 포커스: 주 버튼
+      box!.querySelector<HTMLElement>('[data-promo-go]')?.focus();
+      track('promo_popup_view', { coupon_code: code });
+    }
+    box.querySelector('[data-promo-go]')!.addEventListener('click', () => {
+      clicked = true;
+      if (box.querySelector<HTMLInputElement>('[data-promo-today]')!.checked) hideToday();
+      track('promo_popup_click', { coupon_code: code });
+    });
+    // 닫힘(Maybe later·X·Esc·바깥 클릭) — 'Don't show again today'면 오늘은 다시 띄우지 않는다
+    sheet.addEventListener('close', () => {
+      if (clicked) return;
+      const todayChecked = box.querySelector<HTMLInputElement>('[data-promo-today]')!.checked;
+      if (todayChecked) hideToday();
+      track('promo_popup_dismiss', { coupon_code: code, today: todayChecked });
+      if (opener instanceof HTMLElement && document.contains(opener)) opener.focus();
+    });
+  }
+</script>

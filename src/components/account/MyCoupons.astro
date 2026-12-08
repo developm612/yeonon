@@ -1,0 +1,40 @@
+---
+/**
+ * 내 쿠폰 목록 (/me) — my_coupons() 결과 (docs/coupons.md). 상태(쓸 수 있음·사용함·만료)와 만료일.
+ * 쓸 수 있는 쿠폰은 루트를 요청할 때 자동으로 골라진다 (할인율 높은 순 → 만료 빠른 순).
+ */
+import Icon from '../Icon.astro';
+import { COUPON_STATUS, longDate, offLabel, type MyCoupon } from '../../lib/coupons';
+
+interface Props {
+  coupons: MyCoupon[];
+  /** 받을 수 있는 캠페인이 열려 있으면 받기 링크 */
+  claimHref?: string | null;
+  class?: string;
+}
+const { coupons, claimHref = null, class: className = '' } = Astro.props;
+const tone = { issued: 'bg-on-blue-soft text-on-blue', used: 'bg-ink/5 text-stone', expired: 'bg-ink/5 text-stone' } as const;
+---
+<section id="my-coupons" aria-labelledby="my-coupons-title" class:list={['scroll-mt-20', className]}>
+  <h2 id="my-coupons-title" class="t-title">My coupons</h2>
+  {coupons.length === 0 ? (
+    <p class="t-small mt-2 font-normal text-stone">
+      No coupons yet.{claimHref && <> <a href={claimHref} class="font-semibold text-ink underline underline-offset-2">Get your member coupon</a></>}
+    </p>
+  ) : (
+    <ul class="mt-4 divide-y divide-hairline overflow-hidden rounded-card border border-hairline bg-paper">
+      {coupons.map((c) => (
+        <li class="flex items-center gap-3 px-4 py-3.5">
+          <Icon name="ticket" class:list={['size-5 shrink-0', c.status === 'issued' ? 'text-on-blue' : 'text-stone']} />
+          <span class="min-w-0 flex-1">
+            <span class:list={['block font-semibold', c.status !== 'issued' && 'text-stone']}>{c.name}</span>
+            <span class="t-small block font-normal text-stone">
+              {offLabel(c)} · {c.status === 'used' && c.used_at ? `used ${longDate(c.used_at)}` : `${c.status === 'expired' ? 'expired' : 'expires'} ${longDate(c.expires_at)}`}
+            </span>
+          </span>
+          <span class:list={['shrink-0 rounded-full px-2.5 py-1 text-[0.8125rem] leading-none font-semibold', tone[c.status]]}>{COUPON_STATUS[c.status]}</span>
+        </li>
+      ))}
+    </ul>
+  )}
+</section>

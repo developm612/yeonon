@@ -7,7 +7,7 @@
  */
 import RequestCta from '../../../components/routes/RequestCta.astro';
 import RoutePrice from '../../../components/routes/RoutePrice.astro';
-import { ctaViewer, loadRouteView } from '../../../lib/routeView';
+import { ctaViewer, loadRouteView, quoteLabel } from '../../../lib/routeView';
 
 export const prerender = false;
 export const partial = true;
@@ -17,7 +17,7 @@ const view = supabase && user ? await loadRouteView(supabase, Astro.params.id ??
 const show = Boolean(view && !view.isPreview);
 const v = view!;
 const atLimit = show && v.canRequest ? v.pendingCount >= v.settings.max_pending_per_traveler : false;
-const price = show && v.quote ? { list: v.quote.list_price, final: v.quote.final_price, promo: v.quote.promotion_name } : null;
+const price = show && v.quote ? { list: v.quote.list_price, final: v.quote.final_price, promo: quoteLabel(v.quote) } : null;
 ---
 {show && (
   <>
@@ -25,7 +25,7 @@ const price = show && v.quote ? { list: v.quote.list_price, final: v.quote.final
       <RequestCta viewer={ctaViewer(user, profile, v.canRequest, v.ownRoute)} routeId={v.route.id} slotCount={v.slots.length}
         pickable={v.slots.length > 0} here={`/routes/${v.route.id}`} hostName={v.host?.display_name ?? 'Your jigi'}
         partyMax={v.route.max_party_size ?? 1} settings={v.settings} freeQuote={v.quote?.final_price === 0}
-        pendingCount={v.pendingCount} atLimit={atLimit} />
+        pendingCount={v.pendingCount} atLimit={atLimit} quote={v.quote} coupons={v.coupons} />
     </div>
     {price && <template data-price="panel"><RoutePrice variant="panel" price={price} /></template>}
     {price && <template data-price="bar"><RoutePrice variant="bar" price={price} slotCount={v.slots.length} /></template>}

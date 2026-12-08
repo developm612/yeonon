@@ -109,6 +109,7 @@ Vercel 어댑터를 쓰므로 `npm run preview`는 지원되지 않는다. 확�
 20~25. 루트 사진, 관리자 지정(21, 23에서 삭제), 역할 바꾸기(22, 26에서 삭제), 루트 비공개·삭제, 지기 공개 프로필
 26. `20261202000026_member_roles.sql` — **회원 역할 재설계**: `profiles.roles`(traveler·jigi·admin)·`jigi_status`·`active_mode`, 재신청(열린·승인 신청서 1인 1건), `submit_jigi_application()`·`review_jigi_application()`(반려 사유)·`admin_set_jigi_state()`(정지·복구·회수)·`set_active_mode()`, 자기 루트 요청·추천 금지, 기존 회원 백필 + 확인 목록. **실행 전 [`docs/member-roles.md`](docs/member-roles.md) '배포 순서'** (백업·검증 쿼리, 롤백: `supabase/rollback/`)
 27. `20261203000027_jigi_badges.sql` — **지기 뱃지**: badge_definitions·criteria(버전)·tiers·awards·evidence(관리자만)·audit_logs·settings, 공개 뷰 `public_jigi_badges`, `my_jigi_badges()`, 관리자 발급·회수 함수, 매일 만료·증빙 정리 크론, 이미지 버킷 badge-icons, 초기 뱃지 5종 ([`docs/jigi-badges.md`](docs/jigi-badges.md))
+28. `20261204000028_coupons.sql` — **쿠폰**: coupon_campaigns·user_coupons, `claim_coupon()`(선착순 행 잠금)·`coupon_campaign_public()`·`my_coupons()`, `booking_quote`·`request_booking`에 쿠폰(프로모션과 합산 없이 큰 쪽만), 예약 종료 시 쿠폰 복구 트리거, 매일 만료 크론, MEMBER100(꺼진 상태) ([`docs/coupons.md`](docs/coupons.md)). 되돌리기: `supabase/rollback/20261204000028_coupons_rollback.sql`
 
 ⚠️ 17~19번은 **새 코드를 배포하기 전에** 실행한다 (새 코드는 profiles의 동의 버전 칸을 읽는다). 19번을 먼저 실행해도 지금 배포된 화면은 그대로 동작한다.
 

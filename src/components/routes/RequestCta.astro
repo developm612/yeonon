@@ -1,7 +1,9 @@
 ---
 /**
  * 루트 상세 예약 패널 아래 버튼·폼 — 보는 사람에 따라 다르다 (pages/routes/[id].astro 맨 위 설명).
- *   traveler : 인원·메모 → Request this route (스크립트가 없어도 폼 전송으로 동작)
+ *   traveler : 인원·메모·쿠폰 → Request this route (스크립트가 없어도 폼 전송으로 동작)
+ *              쿠폰(28번): 쓸 수 있는 쿠폰이 있으면 고르는 칸 + 원래 가격·할인·최종 가격. 기본은 할인율 높은 순 → 만료 빠른 순의 첫 쿠폰,
+ *              '쿠폰 안 씀'도 고를 수 있다. 쿠폰과 프로모션은 합산하지 않고 큰 쪽 하나만 — 미리 보기 계산은 lib/coupons.ts, 확정은 DB.
  *   anon     : 시간을 고르고 Sign in to request → 로그인 → 같은 화면(?slot=)
  *   signup   : Finish signing up
  *   own      : 내 루트 (지기 본인) — 요청할 수 없다는 안내 + 지기 화면 링크
@@ -12,6 +14,8 @@ import Notice from '../account/Notice.astro';
 import UiButton from '../ui/UiButton.astro';
 import { BOOKING_NOTE_MAX, fmtMinutes, type BookingSettings } from '../../lib/bookings';
 import { UUID } from '../../lib/routes';
+import { couponOff, mmdd, offLabel, rateOff, won, type MyCoupon } from '../../lib/coupons';
+import type { Quote } from '../../lib/routeView';
 
 interface Props {
   viewer: 'traveler' | 'anon' | 'signup' | 'own' | 'other';
@@ -29,8 +33,25 @@ interface Props {
   pendingCount?: number;
   atLimit?: boolean;
   formError?: string | null;
+  /** 이 여행자에게 적용될 가격 (booking_quote) */
+  quote?: Quote | null;
+  /** 쓸 수 있는 쿠폰 (기본 선택이 맨 앞) */
+  coupons?: MyCoupon[];
 }
-const { viewer, routeId, slotCount, pickable, rec = '', here, hostName, partyMax, settings, freeQuote = false, pendingCount = 0, atLimit = false, formError = null } = Astro.props;
+const { viewer, routeId, slotCount, pickable, rec = '', here, hostName, partyMax, settings, freeQuote = false, pendingCount = 0, atLimit = false, formError = null, quote = null, coupons = [] } = Astro.props;
+// 쿠폰 고르기: 선택지마다 미리 계산한 할인·최종 가격 (쿠폰이 이득이 아니면 프로모션 가격 — 쿠폰은 쓰지 않음)
+const list = quote?.list_price ?? 0;
+const promoOff = quote ? rateOff(list, quote.base_rate ?? quote.discount_rate) : 0;
+const promoName = quote?.promotion_name ?? null;
+const couponChoices = quote && coupons.length
+  ? coupons.map((c) => {
+      const off = couponOff(list, c);
+      const better = off > promoOff;
+      return { id: c.id, label: `${c.name} · ${offLabel(c)} · expires ${mmdd(c.expires_at)}`, better,
+        off: better ? off : promoOff, name: better ? c.name : promoName };
+    })
+  : [];
+const first = couponChoices[0];
 const path = `/routes/${routeId}`;
 ---
 {viewer === 'traveler' ? (
@@ -53,6 +74,29 @@ const path = `/routes/${routeId}`;
           class="mt-1.5 block w-full rounded-control border border-hairline bg-paper px-3 py-2.5 text-[1rem] font-normal" data-note></textarea>
         <span class="t-caption mt-1 block font-normal text-stone">Contact details (email, phone, social handles, links) are removed. You'll chat in YEONON once matched.</span>
       </label>
+
+      {first && (
+        <div class="space-y-2" data-coupon-box data-list={list}>
+          <label class="t-small block font-semibold">Coupon
+            <select name="coupon_id" class="mt-1.5 block h-12 w-full rounded-control border border-hairline bg-paper px-3 text-[1rem] font-normal" data-coupon>
+              {couponChoices.map((c, i) => (
+                <option value={c.id} selected={i === 0 || undefined} data-off={c.off} data-name={c.name ?? ''} data-better={c.better ? '1' : '0'}>{c.label}</option>
+              ))}
+              <option value="" data-off={promoOff} data-name={promoName ?? ''} data-better="0">Don't use a coupon</option>
+            </select>
+          </label>
+          <dl class="t-small space-y-1 rounded-control bg-concrete px-3.5 py-2.5 font-normal">
+            <div class="flex justify-between gap-3"><dt class="text-stone">Price</dt><dd class="t-num">{won(list)}</dd></div>
+            <div class:list={['flex justify-between gap-3', first.off === 0 && 'hidden']} data-off-row>
+              <dt class="min-w-0 truncate text-stone" data-off-name>{first.name ?? 'Discount'}</dt><dd class="t-num" data-off-amount>−{won(first.off)}</dd>
+            </div>
+            <div class="flex justify-between gap-3 border-t border-hairline pt-1 font-semibold"><dt>Total</dt><dd class="t-num" data-total>{won(list - first.off)}</dd></div>
+          </dl>
+          <p class:list={['t-caption font-normal text-stone', first.better && 'hidden']} data-coupon-note aria-live="polite">
+            Your current discount is already as good, so this coupon stays in your account.
+          </p>
+        </div>
+      )}
 
       {atLimit && <Notice>You already have {pendingCount} requests waiting for a reply, the most you can have at once. Wait for an answer, or cancel one in Bookings.</Notice>}
       <p role="alert" class:list={['t-small rounded-control bg-status-error/10 px-3.5 py-2.5 text-status-error', !formError && 'hidden']} data-error>{formError}</p>

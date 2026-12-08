@@ -93,7 +93,7 @@ export const EXPORTS: Record<string, ExportList> = {
       col('인원', 'party_size'), col('여행자 메모', 'note', true), col('확정 방식', 'confirm_mode'), col('응답 기한', 'respond_by'),
       col('확정 시각', 'confirmed_at'), col('거절 사유', 'decline_reason', true), col('취소 시각', 'cancelled_at'), col('취소한 쪽', 'cancelled_role'),
       col('취소 사유', 'cancel_reason', true), col('늦은 취소', 'late_cancel'), col('만료 시각', 'expired_at'), col('완료 시각', 'completed_at'),
-      col('정가', 'list_price'), col('할인율', 'discount_rate'), col('최종 가격', 'final_price'), col('프로모션', 'promotion_name'),
+      col('정가', 'list_price'), col('할인율', 'discount_rate'), col('최종 가격', 'final_price'), col('프로모션', 'promotion_name'), col('쿠폰', 'coupon_name'),
       col('추천에서 옴', 'recommendation_id'), col('요청 시각', 'created_at'),
     ],
     fetch: (sb, f, from, to) => {
@@ -167,6 +167,27 @@ export const EXPORTS: Record<string, ExportList> = {
       col('사용 한도', 'max_uses'), col('사용 수', 'used_count'), col('사용 중', 'is_active'), col('만든 시각', 'created_at'),
     ],
     fetch: (sb, _f, from, to) => sb.from('promotions').select('*').order('created_at').range(from, to),
+  },
+  coupon_claims: {
+    label: '쿠폰 받은 회원',
+    filters: ['code'],
+    columns: [
+      { header: '쿠폰 코드', get: (r) => (r.coupon_campaigns as { code?: string } | null)?.code ?? '' },
+      col('쿠폰 id', 'id'), col('회원 id', 'user_id'),
+      { header: '표시 이름', get: (r) => (r.profiles as { display_name?: string } | null)?.display_name ?? '' },
+      { header: '이메일', get: (r) => (r.profiles as { email?: string } | null)?.email ?? '', sensitive: true },
+      // 만료 시각이 지난 '사용 전'은 만료로 (화면과 같은 기준)
+      { header: '상태', get: (r) => (r.status === 'issued' && new Date(String(r.expires_at)).getTime() <= Date.now() ? 'expired' : String(r.status)) },
+      col('받은 시각', 'issued_at'), col('만료 시각', 'expires_at'), col('사용 시각', 'used_at'), col('사용 예약 id', 'used_booking_id'),
+    ],
+    fetch: (sb, f, from, to) => {
+      let q = sb.from('user_coupons')
+        .select('id, user_id, status, issued_at, expires_at, used_at, used_booking_id, coupon_campaigns!inner(code), profiles(display_name, email)')
+        .order('issued_at').range(from, to);
+      const code = (f.code ?? '').toUpperCase();
+      if (/^[A-Z0-9_]{3,30}$/.test(code)) q = q.eq('coupon_campaigns.code', code);
+      return q;
+    },
   },
   waitlist: {
     label: '대기자 명단',

@@ -12,7 +12,8 @@ export const prerender = false;
 /**
  * 매칭 요청 (여행자 권한 — 모든 일반 회원). 입력 검증 → request_booking() 한 번 (슬롯 잠금·예약·할인·알림이 한 트랜잭션).
  * 자기 루트 요청(own_route)·권한은 DB 함수가 다시 막는다. 지금 화면 모드와 관계없이 이 예약에서 요청한 사람이 여행자로 기록된다.
- * 본문: { slot_id, party_size, note?, route_id?, recommendation_id? }
+ * 본문: { slot_id, party_size, note?, route_id?, recommendation_id?, coupon_id? }
+ *   coupon_id: 쓸 쿠폰 (빈 값 = 쿠폰 안 씀). 본인 것·사용 가능·이득인지는 DB가 확인하고, 이득일 때만 쓴다 (docs/coupons.md).
  *   route_id는 '방금 마감됐어요'일 때 같은 루트의 다른 시간(alternatives)을 돌려주는 데만 쓴다.
  * 메모의 연락처(이메일·전화·링크·SNS 아이디)는 지우고 저장한다 — 연락은 매칭 후 YEONON 안에서.
  */
@@ -28,6 +29,7 @@ export const POST: APIRoute = async (ctx) => {
   const slotId = str(req.body.slot_id);
   const routeId = str(req.body.route_id);
   const recId = str(req.body.recommendation_id);
+  const couponId = str(req.body.coupon_id);
   const party = Number(str(req.body.party_size));
   const rawNote = str(req.body.note);
   if (!UUID.test(slotId)) return bookingFail(req, 'slot_not_found', 'en');
@@ -40,6 +42,8 @@ export const POST: APIRoute = async (ctx) => {
     p_party_size: party,
     p_note: note || null,
     p_recommendation: UUID.test(recId) ? recId : null,
+    // 쿠폰을 고른 경우에만 넘긴다 (28번 이전 DB에서도 요청이 그대로 되도록)
+    ...(UUID.test(couponId) ? { p_coupon_id: couponId } : {}),
   });
 
   if (error) {
@@ -66,9 +70,11 @@ export const POST: APIRoute = async (ctx) => {
     return bookingFail(req, code, 'en', {}, { max });
   }
 
-  const result = data as { id: string; status: string; respond_by: string | null };
+  const result = data as { id: string; status: string; respond_by: string | null; coupon_code?: string | null };
   await mailBookingNotifications(result.id, started, ctx.url.origin);
   // GA4: 요청이 DB에 저장됐을 때만 match_request (버튼 클릭·실패는 세지 않는다. 다음 화면에서 보낸다)
   queueAnalyticsEvent(ctx.cookies, ctx.url, 'match_request', { party_size: party, from_recommendation: UUID.test(recId) });
+  // GA4: 쿠폰이 실제로 쓰였을 때만 (이득이 아니어서 남겨 둔 경우는 세지 않는다)
+  if (result.coupon_code) queueAnalyticsEvent(ctx.cookies, ctx.url, 'coupon_redeem', { coupon_code: result.coupon_code });
   return bookingOk(req, result, `/bookings/${result.id}`, 'requested');
 };

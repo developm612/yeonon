@@ -174,7 +174,7 @@ const tabs: (BookingStatus | 'all')[] = [...BOOKING_STATUSES, 'all'];
                   <div class="space-y-1 border-t border-border bg-bg/60 px-4 py-4 text-sm md:px-5">
                     <p class="text-muted tabular-nums">요청 {kstWhen(b.created_at, 'ko')} · {b.confirm_mode === 'instant' ? '즉시 확정' : '수락 후 확정'}</p>
                     <p class="tabular-nums">만남 {kstWhen(b.starts_at, 'ko')} · {b.party_size}명 · 여행자 {b.traveler_name || '-'} · 지기 {nameOf.get(b.jigi_id) ?? '-'}</p>
-                    <p class="tabular-nums">금액 {priceText(b.list_price, b.final_price, b.promotion_name)}</p>
+                    <p class="tabular-nums">금액 {priceText(b.list_price, b.final_price, b.coupon_name ?? b.promotion_name)}</p>
                     {b.status === 'pending' && b.respond_by && <p class="tabular-nums">응답 기한 {kstWhen(b.respond_by, 'ko')}</p>}
                     {b.responded_at && <p class="text-muted tabular-nums">응답 {kstWhen(b.responded_at, 'ko')} ({Math.round((new Date(b.responded_at).getTime() - new Date(b.created_at).getTime()) / 60000)}분 걸림)</p>}
                     {b.decline_reason && <p>거절 사유: {b.decline_reason}</p>}

@@ -1,7 +1,8 @@
 ---
 /**
- * 루트 상세의 가격 (예약 패널 / 모바일 하단 바). 할인이 있으면 정가에 줄을 긋고 할인 이름을 보여 준다.
+ * 루트 상세의 가격 (예약 패널 / 모바일 하단 바). 할인이 있으면 정가에 줄을 긋고 할인 이름(프로모션 또는 쿠폰)을 보여 준다.
  * 캐시된 공개 화면에서는 정가로 그리고, 로그인한 여행자면 브라우저가 /fragments/route-cta/[id]의 값으로 바꾼다.
+ * 요청 폼에서 쿠폰을 바꾸면 스크립트가 data-price-* 칸을 고쳐 쓴다 (pages/routes/[id].astro).
  */
 interface Props {
   variant: 'panel' | 'bar';
@@ -12,17 +13,18 @@ interface Props {
 const { variant, price, slotCount = 0 } = Astro.props;
 const discounted = price.final < price.list;
 const wonText = (n: number) => `₩${n.toLocaleString('en-US')}`;
+const slotsText = slotCount ? `${slotCount} open ${slotCount === 1 ? 'time' : 'times'}` : 'No open times yet';
 ---
 {variant === 'panel' ? (
   <>
-    <span class="t-num text-[1.75rem] leading-none">{wonText(price.final)}</span>
-    {discounted && <span class="t-small font-normal text-stone line-through">{wonText(price.list)}</span>}
-    {discounted && price.promo && <span class="rounded-full bg-line2/10 px-2.5 py-1 text-[0.8125rem] leading-none font-semibold text-line2-text">{price.promo}</span>}
+    <span class="t-num text-[1.75rem] leading-none" data-price-final>{wonText(price.final)}</span>
+    <span class:list={['t-small font-normal text-stone line-through', !discounted && 'hidden']} data-price-list>{wonText(price.list)}</span>
+    <span class:list={['rounded-full bg-line2/10 px-2.5 py-1 text-[0.8125rem] leading-none font-semibold text-line2-text', !(discounted && price.promo) && 'hidden']} data-price-label>{price.promo}</span>
   </>
 ) : (
   <>
-    <span class="t-num block text-[1.375rem] leading-tight">{wonText(price.final)}
-      {discounted && <span class="t-small ml-1 font-normal text-stone line-through">{wonText(price.list)}</span>}</span>
-    <span class="t-caption block truncate font-normal text-stone">{discounted && price.promo ? `${price.promo} · ` : ''}{slotCount ? `${slotCount} open ${slotCount === 1 ? 'time' : 'times'}` : 'No open times yet'}</span>
+    <span class="t-num block text-[1.375rem] leading-tight"><span data-price-final>{wonText(price.final)}</span>
+      <span class:list={['t-small ml-1 font-normal text-stone line-through', !discounted && 'hidden']} data-price-list>{wonText(price.list)}</span></span>
+    <span class="t-caption block truncate font-normal text-stone"><span class:list={[!(discounted && price.promo) && 'hidden']} data-price-label-wrap><span data-price-label>{price.promo}</span> · </span>{slotsText}</span>
   </>
 )}

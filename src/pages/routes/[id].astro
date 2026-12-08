@@ -4,7 +4,7 @@
  * 로그인 없이 누구나 본다. 공개 루트가 아니면 루트 주인(지기)과 관리자에게만 '미리보기'로 보인다 — 읽기 권한은 DB RLS가 정한다.
  * 본문은 components/routes/RouteDetail.astro. 오른쪽 패널(모바일은 시트)의 버튼은 보는 사람에 따라 다르다:
  *   비로그인          : 시간을 고르고 'Sign in to request' → 로그인 → (처음이면 온보딩) → 같은 화면, 고른 시간이 선택된 채로 (?slot=)
- *   여행자            : 인원·메모 → Request this route → /api/bookings/request (슬롯 잠금·예약은 DB 함수 하나)
+ *   여행자            : 인원·메모·쿠폰 → Request this route → /api/bookings/request (슬롯 잠금·예약·쿠폰 사용은 DB 함수 하나)
  *                       가격은 booking_quote()로 이 여행자에게 적용될 할인을 보여 준다. 스크립트가 없어도 폼 전송으로 동작한다.
  *   온보딩 전         : Finish signing up
  *   지기·관리자       : 요청 버튼 없음 (여행자 계정으로 요청)
@@ -22,7 +22,7 @@ import { BOOKING_ERRORS, bookingMessage, type BookingErrorCode } from '../../lib
 import { dbError } from '../../lib/forms';
 import { readInput, toQuery } from '../../lib/recommend/input';
 import { UUID } from '../../lib/routes';
-import { ctaViewer, loadRouteView } from '../../lib/routeView';
+import { ctaViewer, loadRouteView, quoteLabel } from '../../lib/routeView';
 import { isAppOpen } from '../../lib/supabase';
 import { isAdmin } from '../../lib/profile';
 
@@ -49,7 +49,7 @@ if (route && supabase && view?.recInput) {
   backLabel = 'Back to my matches';
 }
 
-const price = quote ? { list: quote.list_price, final: quote.final_price, promo: quote.promotion_name } : undefined;
+const price = quote ? { list: quote.list_price, final: quote.final_price, promo: quoteLabel(quote) } : undefined;
 const errCode = Astro.url.searchParams.get('error') ?? '';
 const formError = canRequest && settings && errCode in BOOKING_ERRORS
   ? bookingMessage(errCode as BookingErrorCode, 'en', { max: settings.max_pending_per_traveler })
@@ -92,7 +92,8 @@ const barLabel = !pickable ? (slots.length ? 'Open times' : 'Details') : 'Pick a
           {!isPreview && (
             <RequestCta viewer={ctaViewer(user, profile, canRequest, view?.ownRoute)} routeId={route.id} slotCount={slots.length} pickable={pickable}
               rec={canRequest ? rec : ''} here={here} hostName={hostName} partyMax={route.max_party_size ?? 1} settings={settings}
-              freeQuote={quote?.final_price === 0} pendingCount={pendingCount} atLimit={atLimit} formError={formError} />
+              freeQuote={quote?.final_price === 0} pendingCount={pendingCount} atLimit={atLimit} formError={formError}
+              quote={quote} coupons={view?.coupons ?? []} />
           )}
         </Fragment>
       </RouteDetail>
@@ -151,6 +152,36 @@ const barLabel = !pickable ? (slots.length ? 'Open times' : 'Details') : 'Pick a
         showError(null);
       }
     });
+
+    // 쿠폰을 바꾸면 할인·최종 가격을 다시 보여 준다 (미리 계산한 값 — 확정은 DB가 요청할 때 다시 계산)
+    const couponBox = form.querySelector<HTMLElement>('[data-coupon-box]');
+    const couponSel = form.querySelector<HTMLSelectElement>('[data-coupon]');
+    if (couponBox && couponSel) {
+      const list = Number(couponBox.dataset.list);
+      const won = (n: number) => `₩${n.toLocaleString('en-US')}`;
+      const syncCoupon = () => {
+        const o = couponSel.selectedOptions[0];
+        const off = Number(o?.dataset.off ?? 0);
+        const name = o?.dataset.name || 'Discount';
+        couponBox.querySelector('[data-off-row]')!.classList.toggle('hidden', off === 0);
+        couponBox.querySelector('[data-off-name]')!.textContent = name;
+        couponBox.querySelector('[data-off-amount]')!.textContent = `−${won(off)}`;
+        couponBox.querySelector('[data-total]')!.textContent = won(list - off);
+        couponBox.querySelector('[data-coupon-note]')!.classList.toggle('hidden', !o?.value || o.dataset.better === '1');
+        // 예약 패널·모바일 하단 바의 가격도 같이
+        for (const el of document.querySelectorAll<HTMLElement>('[data-price-final]')) el.textContent = won(list - off);
+        for (const el of document.querySelectorAll<HTMLElement>('[data-price-list]')) el.classList.toggle('hidden', off === 0);
+        for (const el of document.querySelectorAll<HTMLElement>('[data-price-label]')) {
+          el.textContent = o?.dataset.name ?? '';
+          (el.closest<HTMLElement>('[data-price-label-wrap]') ?? el).classList.toggle('hidden', off === 0 || !o?.dataset.name);
+        }
+      };
+      couponSel.addEventListener('change', () => {
+        syncCoupon();
+        showError(null);
+      });
+      syncCoupon();
+    }
 
     form.addEventListener('submit', async (e) => {
       e.preventDefault();

@@ -4,6 +4,7 @@
  *   검색(?q=) · 관심사 칩(?tag=) · For you 입구 한 줄 · 루트 목록(가장 가까운 열린 시간 순) · Load more(?page=)
  *   로그인한 여행자에게는 맨 위에 다가오는 만남 / 답을 기다리는 요청 한 줄 (components/feed/MyBookingRows.astro).
  * 공개 화면 캐시(lib/publicCache.ts): 비로그인 기준으로 그려 CDN에 잠깐 담고, 내 예약 줄은 브라우저가 /fragments/my-rows에서 가져온다.
+ * 쿠폰 팝업(components/promo/PromoPopup.astro): 캠페인이 열려 있으면 약 1초 뒤 (받은 계정·관리자·지기 모드·오늘 숨김은 제외).
  * 로그인 없이 보인다. For you·예약·채팅처럼 로그인이 필요한 곳은 누르면 로그인 → 이 화면으로 돌아온다.
  * 루트는 공개(published)만 — 읽기 권한은 DB RLS가 다시 거른다. 옛 /routes 목록 주소는 여기로 301.
  */
@@ -13,6 +14,7 @@ import AppFootnote from '../components/ui/AppFootnote.astro';
 import EmptyState from '../components/ui/EmptyState.astro';
 import RouteRow from '../components/ui/RouteRow.astro';
 import MyBookingRows from '../components/feed/MyBookingRows.astro';
+import PromoPopup from '../components/promo/PromoPopup.astro';
 import { landingUrl } from '../config/site';
 import { INTERESTS, isInterestId } from '../data/interests';
 import { interestIcon } from '../data/stopKinds';
@@ -117,6 +119,8 @@ const news = landingUrl('empty_feed');
 
     <AppFootnote class="mt-12 border-t border-hairline pt-6" />
   </div>
+  <!-- 쿠폰 팝업: 보여 줄지는 브라우저가 정한다 (캐시되는 화면) — config/promo.ts -->
+  <PromoPopup />
 </BaseLayout>
 
 <script>

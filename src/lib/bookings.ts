@@ -40,13 +40,15 @@ export interface BookingRow {
   discount_rate: number;
   final_price: number;
   promotion_name: string | null;
+  /** (28번) 쓴 쿠폰 이름 — 쿠폰을 쓰면 프로모션은 비어 있다 */
+  coupon_name: string | null;
   recommendation_id: string | null;
   created_at: string;
   updated_at: string;
 }
 
 export const BOOKING_COLUMNS =
-  'id, slot_id, route_id, traveler_id, jigi_id, starts_at, ends_at, route_title, meeting_area, meeting_point_note, traveler_name, jigi_name, party_size, note, status, confirm_mode, respond_by, responded_at, confirmed_at, decline_reason, cancelled_at, cancelled_role, cancel_reason, late_cancel, expired_at, completed_at, list_price, discount_rate, final_price, promotion_name, recommendation_id, created_at, updated_at';
+  'id, slot_id, route_id, traveler_id, jigi_id, starts_at, ends_at, route_title, meeting_area, meeting_point_note, traveler_name, jigi_name, party_size, note, status, confirm_mode, respond_by, responded_at, confirmed_at, decline_reason, cancelled_at, cancelled_role, cancel_reason, late_cancel, expired_at, completed_at, list_price, discount_rate, final_price, promotion_name, coupon_name, recommendation_id, created_at, updated_at';
 
 /** 예약 메모 최대 길이 (DB: bookings.note 300자) */
 export const BOOKING_NOTE_MAX = 300;
@@ -94,6 +96,7 @@ export function fmtMinutes(min: number, lang: Lang): string {
 export const BOOKING_ERRORS = {
   sign_in: { status: 401, en: 'Please sign in again.', ko: '다시 로그인해 주세요.' },
   travelers_only: { status: 403, en: 'Please finish signing up to request routes.', ko: '가입을 마친 회원만 요청할 수 있어요.' },
+  coupon_unavailable: { status: 409, en: 'This coupon can no longer be used (it may have expired or been used). Pick another option and try again.', ko: '쓸 수 없는 쿠폰이에요.' },
   own_route: { status: 403, en: "This is your own route — you can't request it.", ko: '내 루트는 요청할 수 없어요.' },
   jigi_inactive: { status: 403, en: 'This jigi is not active right now.', ko: '승인되어 활동 중인 지기만 응답할 수 있어요.' },
   invalid_input: { status: 400, en: 'Please check your request and try again.', ko: '입력값을 확인해 주세요.' },

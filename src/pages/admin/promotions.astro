@@ -5,6 +5,9 @@
  *     여러 개가 맞으면 할인율이 가장 큰 것 하나만 적용된다. 예약에는 요청 시점의 가격이 스냅샷으로 남는다.
  *   예약 규칙(booking_settings): 응답 기한, 급한 요청 기준·기한, 대기 요청 최대 수, 최소 요청 시간, 늦은 취소 기준, 기본 할인율
  *     — admin_save_booking_settings. 바꾼 값은 새 요청부터 적용된다.
+ *   쿠폰 캠페인(28번, docs/coupons.md): 켜기/끄기·선착순 한도·받기 기간 — admin_save_coupon_campaign (audit_log 기록).
+ *     받은 수·사용 수·만료·남은 수, 받은 회원(표시 이름만 — 이메일은 CSV '민감 항목 포함'일 때만).
+ *     오픈 순서: 'Early member' 프로모션 끄기 → 바로 MEMBER100 켜기 (쿠폰과 프로모션은 합산하지 않고 큰 쪽만 적용되므로).
  * 날짜·시각은 한국 시간으로 입력한다.
  */
 import BaseLayout from '../../layouts/BaseLayout.astro';
@@ -52,11 +55,51 @@ const SETTINGS: { key: keyof BookingSettings; label: string; hint: string; unit:
   { key: 'default_discount_rate', label: '기본 할인율', hint: '맞는 프로모션이 없을 때 (기본 0%)', unit: '%', min: 0, max: 100 },
 ];
 
+interface Campaign {
+  id: string;
+  code: string;
+  name: string;
+  discount_rate: number;
+  max_discount: number | null;
+  valid_interval: string;
+  starts_at: string | null;
+  ends_at: string | null;
+  total_limit: number;
+  claimed_count: number;
+  is_active: boolean;
+}
+interface Claim {
+  campaign_id: string;
+  status: 'issued' | 'used' | 'expired';
+  issued_at: string;
+  expires_at: string;
+  used_at: string | null;
+  profiles: { display_name: string } | null;
+}
+
 let error: string | null = null;
 if (Astro.request.method === 'POST') {
   const fd = await Astro.request.formData();
   const action = field(fd, 'action');
-  if (action === 'promotion') {
+  if (action === 'coupon') {
+    const id = field(fd, 'id');
+    const limit = int(field(fd, 'total_limit'));
+    const startsRaw = field(fd, 'starts_at');
+    const endsRaw = field(fd, 'ends_at');
+    const starts = fromKstInput(startsRaw);
+    const ends = fromKstInput(endsRaw);
+    if (!UUID.test(id)) error = '잘못된 요청이에요.';
+    else if (!Number.isInteger(limit) || limit < 1 || limit > 100000) error = '선착순 한도는 1 이상 정수예요.';
+    else if ((startsRaw && !starts) || (endsRaw && !ends)) error = '기간을 다시 확인해 주세요.';
+    else if (starts && ends && ends <= starts) error = '끝나는 시각이 시작보다 늦어야 해요.';
+    else {
+      const { error: rpcError } = await supabase.rpc('admin_save_coupon_campaign', {
+        p_id: id, p_is_active: field(fd, 'is_active') === 'on', p_total_limit: limit, p_starts_at: starts, p_ends_at: ends,
+      });
+      if (!dbError(rpcError, 'save coupon campaign')) return Astro.redirect('/admin/promotions?notice=coupon#coupons');
+      error = /limit below claimed/.test(rpcError!.message) ? '이미 받은 수보다 한도를 작게 할 수 없어요.' : '저장하지 못했어요. 값을 확인해 주세요.';
+    }
+  } else if (action === 'promotion') {
     const id = field(fd, 'id');
     const name = clean(field(fd, 'name'), 40);
     const rate = int(field(fd, 'discount_rate'));
@@ -98,15 +141,36 @@ if (Astro.request.method === 'POST') {
   } else error = '잘못된 요청이에요.';
 }
 
-const [{ data: promos, error: pErr }, { data: settingsRow, error: sErr }] = await Promise.all([
+const [{ data: promos, error: pErr }, { data: settingsRow, error: sErr }, { data: campRows, error: cErr }, { data: claimRows }] = await Promise.all([
   supabase.from('promotions').select('id, name, discount_rate, eligible, starts_at, ends_at, max_uses, used_count, is_active, created_at').order('created_at'),
   supabase.from('booking_settings').select(SETTINGS_COLUMNS).maybeSingle(),
+  supabase.from('coupon_campaigns').select('id, code, name, discount_rate, max_discount, valid_interval, starts_at, ends_at, total_limit, claimed_count, is_active').order('created_at'),
+  supabase.from('user_coupons').select('campaign_id, status, issued_at, expires_at, used_at, profiles(display_name)').order('issued_at').limit(5000),
 ]);
+// 28번 전이면 쿠폰 표가 없다 — 쿠폰 영역에 안내만
+const couponsReady = !cErr;
+const campaigns = (campRows ?? []) as Campaign[];
+const claims = (claimRows ?? []) as unknown as Claim[];
+const claimState = (c: Claim) => (c.status === 'issued' && new Date(c.expires_at).getTime() <= Date.now() ? 'expired' : c.status);
+const campaignStats = (id: string) => {
+  const rows = claims.filter((c) => c.campaign_id === id);
+  return {
+    rows,
+    used: rows.filter((c) => claimState(c) === 'used').length,
+    expired: rows.filter((c) => claimState(c) === 'expired').length,
+  };
+};
+const campaignLive = (c: Campaign) =>
+  c.is_active && (!c.starts_at || new Date(c.starts_at).getTime() <= Date.now()) && (!c.ends_at || new Date(c.ends_at).getTime() > Date.now());
+const CLAIM_LABEL = { issued: '사용 전', used: '사용함', expired: '만료' } as const;
+const kstShort = (iso: string) => new Date(iso).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+/** Postgres interval 글자('2 mons', '30 days') → 한국어 */
+const intervalKo = (v: string) => v.replace(/(\d+) years?/, '$1년').replace(/(\d+) mons?/, '$1개월').replace(/(\d+) days?/, '$1일');
 dbError(pErr ?? sErr, 'load promotions');
 const list = (promos ?? []) as Promotion[];
 const settings = settingsRow as BookingSettings | null;
 const noticeKey = Astro.url.searchParams.get('notice');
-const done = noticeKey === 'promotion' ? '프로모션을 저장했어요. 새 요청부터 적용돼요.' : noticeKey === 'settings' ? '예약 규칙을 저장했어요. 새 요청부터 적용돼요.' : null;
+const done = noticeKey === 'coupon' ? '쿠폰 캠페인을 저장했어요.' : noticeKey === 'promotion' ? '프로모션을 저장했어요. 새 요청부터 적용돼요.' : noticeKey === 'settings' ? '예약 규칙을 저장했어요. 새 요청부터 적용돼요.' : null;
 const now = Date.now();
 const live = (p: Promotion) =>
   p.is_active && (!p.starts_at || new Date(p.starts_at).getTime() <= now) && (!p.ends_at || new Date(p.ends_at).getTime() > now) && (p.max_uses === null || p.used_count < p.max_uses);
@@ -121,6 +185,73 @@ const input = 'mt-1 block h-11 w-full rounded-xl border border-border bg-surface
       <ExportForm list="promotions" class="mt-4" />
       {done && <Notice class="mt-6">{done}</Notice>}
       {error && <Notice tone="error" class="mt-6">{error}</Notice>}
+
+      <h2 id="coupons" class="mt-10 scroll-mt-20 text-lg font-bold">쿠폰 캠페인</h2>
+      <p class="mt-1 text-sm text-muted">여행자가 <a href="/coupons" class="underline underline-offset-2">/coupons</a>(또는 홈 팝업)에서 받고, 루트를 요청할 때 씁니다. 쿠폰과 프로모션은 합산하지 않고 할인이 큰 쪽 하나만 적용돼요 — 'Early member' 100%가 켜져 있으면 쿠폰은 쓰이지 않고 남아요. 오픈할 때는 Early member를 먼저 끄고 바로 쿠폰을 켜 주세요.</p>
+      {!couponsReady ? (
+        <p class="mt-4 text-muted">쿠폰 기능을 쓰려면 Supabase에서 SQL 28번을 먼저 실행해 주세요.</p>
+      ) : (
+        <ul class="mt-4 space-y-4">
+          {campaigns.map((c) => {
+            const st = campaignStats(c.id);
+            const left = Math.max(c.total_limit - c.claimed_count, 0);
+            return (
+              <li class="card p-5">
+                <form method="post" class="grid gap-4 sm:grid-cols-2" novalidate>
+                  <input type="hidden" name="action" value="coupon" />
+                  <input type="hidden" name="id" value={c.id} />
+                  <div class="flex flex-wrap items-center gap-2 sm:col-span-2">
+                    <p class="font-bold">{c.name} <span class="font-mono text-sm font-normal text-muted">{c.code}</span></p>
+                    <span class:list={['rounded-full px-2.5 py-0.5 text-xs font-bold', campaignLive(c) && left > 0 ? 'bg-jigi-soft text-jigi-strong' : 'bg-text/5 text-muted']}>
+                      {!c.is_active ? '꺼짐' : left === 0 ? '마감' : campaignLive(c) ? '받기 중' : '켜짐 · 기간 밖'}
+                    </span>
+                  </div>
+                  <p class="text-sm text-muted sm:col-span-2">할인 {c.discount_rate}%{c.max_discount !== null ? ` (최대 ₩${c.max_discount.toLocaleString('ko-KR')})` : ' (최대 할인액 없음)'} · 받은 날부터 {intervalKo(c.valid_interval)} 사용 · 1인 1장 · 예약 1건에 1장</p>
+                  <dl class="grid grid-cols-4 gap-2 text-center sm:col-span-2">
+                    {([['받음', c.claimed_count], ['사용', st.used], ['만료', st.expired], ['남은 수량', left]] as const).map(([k, n]) => (
+                      <div class="rounded-xl bg-text/5 px-2 py-2.5"><dt class="text-xs text-muted">{k}</dt><dd class="text-lg font-bold tabular-nums">{n}</dd></div>
+                    ))}
+                  </dl>
+                  <label class="text-sm font-semibold">선착순 한도 (장)
+                    <input name="total_limit" inputmode="numeric" value={c.total_limit} class={input} />
+                    <span class="mt-1 block text-xs font-normal text-muted">이미 받은 수({c.claimed_count})보다 작게 할 수 없어요</span>
+                  </label>
+                  <span class="hidden sm:block"></span>
+                  <label class="text-sm font-semibold">받기 시작 (한국 시간, 비우면 켜면 바로)
+                    <input type="datetime-local" name="starts_at" value={toKstInput(c.starts_at)} class={input} />
+                  </label>
+                  <label class="text-sm font-semibold">받기 끝 (비우면 수량이 다 나갈 때까지)
+                    <input type="datetime-local" name="ends_at" value={toKstInput(c.ends_at)} class={input} />
+                  </label>
+                  <label class="flex min-h-11 items-center gap-3 text-sm font-semibold sm:col-span-2">
+                    <input type="checkbox" name="is_active" checked={c.is_active} class="size-[18px]" /> 켜기 (홈 팝업·/coupons 받기 열림)
+                  </label>
+                  <div class="sm:col-span-2">
+                    <button type="submit" class="min-h-11 rounded-full bg-text px-6 text-sm font-semibold text-white">저장</button>
+                  </div>
+                </form>
+                <details class="mt-4 border-t border-border pt-4">
+                  <summary class="cursor-pointer text-sm font-semibold">받은 회원 {st.rows.length}명</summary>
+                  {st.rows.length ? (
+                    <ol class="mt-3 space-y-1 text-sm">
+                      {st.rows.map((r, i) => (
+                        <li class="flex flex-wrap gap-x-3 tabular-nums">
+                          <span class="w-6 text-muted">{i + 1}</span>
+                          <span class="min-w-24 font-semibold">{r.profiles?.display_name || '(이름 없음)'}</span>
+                          <span class="text-muted">받음 {kstShort(r.issued_at)}</span>
+                          <span>{CLAIM_LABEL[claimState(r)]}</span>
+                          <span class="text-muted">{r.used_at ? `사용 ${kstShort(r.used_at)}` : `만료 ${kstShort(r.expires_at)}`}</span>
+                        </li>
+                      ))}
+                    </ol>
+                  ) : <p class="mt-2 text-sm text-muted">아직 없어요.</p>}
+                  <ExportForm list="coupon_claims" filters={{ code: c.code }} class="mt-3" />
+                </details>
+              </li>
+            );
+          })}
+        </ul>
+      )}
 
       <h2 class="mt-10 text-lg font-bold">프로모션</h2>
       <p class="mt-1 text-sm text-muted">얼리 멤버: 지금은 가입하면 자동으로 얼리 멤버예요 (profiles.early_member). 여러 프로모션이 맞으면 할인율이 가장 큰 것 하나만 적용돼요.</p>

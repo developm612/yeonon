@@ -1,0 +1,206 @@
+---
+/**
+ * 쿠폰 받기 (공개 페이지, 영어) — docs/coupons.md. 캠페인은 config/promo.ts의 couponCode.
+ * 로그인 없이 열린다. 보는 사람에 따라 버튼이 다르다 (서버가 세션 기준으로 그린다, 캐시하지 않음):
+ *   비로그인     : Sign in to get coupon → /login?next=/coupons?claim=1 → (처음이면 온보딩, next 유지) → 여기로
+ *   온보딩 전    : Finish signing up → /onboarding?next=/coupons?claim=1
+ *   받을 수 있음 : Get coupon (/api/coupons/claim). ?claim=1로 돌아왔으면 스크립트가 받기를 한 번 자동으로 누른다
+ *   이미 받음    : In your account · expires MM/DD + Find a route (사용함·만료면 그 안내)
+ *   마감·종료    : All N coupons are gone / 안내
+ * 받기 결과(선착순·1인 1장·권한)는 DB 함수 claim_coupon이 정한다. 화면 상태는 안내일 뿐이다.
+ */
+import BaseLayout from '../layouts/BaseLayout.astro';
+import Icon from '../components/Icon.astro';
+import UiButton from '../components/ui/UiButton.astro';
+import Notice from '../components/account/Notice.astro';
+import AppFootnote from '../components/ui/AppFootnote.astro';
+import { PROMO } from '../config/promo';
+import { CLAIM_RESULTS, loadCampaign, loadMyCoupons, longDate, loginForClaim, mmdd, offLabel, onboardingForClaim, validFor, type ClaimResult } from '../lib/coupons';
+import { isOnboarded, isTraveler } from '../lib/profile';
+
+export const prerender = false;
+
+const { supabase, user, profile } = Astro.locals;
+const wantsClaim = Astro.url.searchParams.get('claim') === '1';
+// 로그인했지만 가입(온보딩) 전이면 가입부터 — 마치면 이 주소(?claim=1)로 돌아온다
+if (user && profile && profile.status === 'active' && !isOnboarded(profile) && wantsClaim) return Astro.redirect(onboardingForClaim());
+
+const member = user && profile && profile.status === 'active' && isOnboarded(profile) ? profile : null;
+const [campaign, mine] = await Promise.all([
+  supabase ? loadCampaign(supabase, PROMO.couponCode) : Promise.resolve(null),
+  supabase && member ? loadMyCoupons(supabase) : Promise.resolve([]),
+]);
+const my = mine.find((c) => c.code === PROMO.couponCode) ?? null;
+const canClaim = Boolean(campaign && campaign.state === 'open' && !my && member && isTraveler(member));
+
+const resultParam = Astro.url.searchParams.get('result') ?? '';
+const result = (CLAIM_RESULTS as string[]).includes(resultParam) ? (resultParam as ClaimResult) : resultParam === 'error' ? 'error' : null;
+const RESULT_TEXT: Record<ClaimResult | 'error', { tone: 'success' | 'error' | 'info'; text: string }> = {
+  claimed: { tone: 'success', text: 'Done — the coupon is in your account.' },
+  already_claimed: { tone: 'info', text: 'You already have this coupon.' },
+  sold_out: { tone: 'error', text: `Sorry, all ${campaign?.total_limit ?? ''} coupons are gone.` },
+  ended: { tone: 'error', text: "This coupon isn't available right now." },
+  not_eligible: { tone: 'error', text: 'This coupon is for traveler accounts.' },
+  login_required: { tone: 'error', text: 'Please sign in to get the coupon.' },
+  error: { tone: 'error', text: 'Something went wrong. Please try again.' },
+};
+const resultNotice = result ? RESULT_TEXT[result] : null;
+
+/** 카드 아래 상태 줄 + 버튼 */
+type View =
+  | { kind: 'signin' | 'signup' | 'claim' }
+  | { kind: 'mine'; status: 'issued' | 'used' | 'expired'; expires: string }
+  | { kind: 'closed'; text: string };
+const view: View = !campaign || campaign.state === 'off' || campaign.state === 'upcoming'
+  ? (my ? { kind: 'mine', status: my.status, expires: my.expires_at } : { kind: 'closed', text: "This coupon isn't available right now. Check back soon." })
+  : my ? { kind: 'mine', status: my.status, expires: my.expires_at }
+  : campaign.state === 'sold_out' ? { kind: 'closed', text: `All ${campaign.total_limit} coupons are gone` }
+  : campaign.state === 'ended' ? { kind: 'closed', text: 'This coupon campaign has ended' }
+  : !user ? { kind: 'signin' }
+  : profile && profile.status === 'active' && !isOnboarded(profile) ? { kind: 'signup' }
+  : canClaim ? { kind: 'claim' }
+  : { kind: 'closed', text: 'This coupon is for traveler accounts.' };
+const leftText = campaign ? `First ${campaign.total_limit} people only · ${campaign.remaining} left` : '';
+const terms = [
+  'One coupon per account.',
+  campaign ? `First ${campaign.total_limit} people only — when they're gone, the campaign closes.` : 'Limited quantity — first come, first served.',
+  campaign ? `Use within ${validFor(campaign)} after you get it. Unused coupons expire after that.` : 'Use it before it expires.',
+  'One coupon per booking.',
+  "Can't be combined with other discounts. If another discount is bigger, that one applies and your coupon stays in your account.",
+  'Used when you send a request. If the request is declined, expires, or is cancelled, the coupon comes back (unless it has expired).',
+];
+---
+<BaseLayout title="Get your coupon · YEONON" description="A member coupon for YEONON routes in Seongsu. First come, first served." noindex>
+  <div class="container-page max-w-xl! pt-8 pb-16 md:pt-12">
+    <h1 class="t-display">Your member coupon</h1>
+    <p class="t-body mt-1 text-stone">A thank-you for joining YEONON early.</p>
+
+    {resultNotice && <Notice tone={resultNotice.tone === 'error' ? 'error' : undefined} class="mt-6">{resultNotice.text}</Notice>}
+    <p role="status" aria-live="polite" class="t-small mt-4 hidden rounded-control px-3.5 py-2.5" data-claim-msg></p>
+
+    <section aria-labelledby="coupon-title" class="mt-6 overflow-hidden rounded-card border border-hairline bg-paper">
+      <div class="flex items-start gap-4 bg-on-blue-soft px-5 py-6">
+        <span class="inline-flex size-12 shrink-0 items-center justify-center rounded-full bg-on-blue text-white" aria-hidden="true"><Icon name="ticket" class="size-6" /></span>
+        <div class="min-w-0">
+          <h2 id="coupon-title" class="t-title">{campaign ? `${offLabel(campaign)} · Member coupon` : 'Member coupon'}</h2>
+          {campaign && <p class="t-small mt-1 font-semibold text-on-blue" data-left>{leftText}</p>}
+          {campaign && <p class="t-small mt-1 font-normal text-stone">Use within {validFor(campaign)} after you get it</p>}
+        </div>
+      </div>
+
+      <div class="px-5 py-5" data-coupon-action>
+        {view.kind === 'signin' && (
+          <>
+            <UiButton href={loginForClaim()} full>Sign in to get coupon</UiButton>
+            <p class="t-caption mt-2 text-center font-normal text-stone">Sign in with Google. You'll come back here and the coupon is added right away.</p>
+          </>
+        )}
+        {view.kind === 'signup' && <UiButton href={onboardingForClaim()} full>Finish signing up to get coupon</UiButton>}
+        {view.kind === 'claim' && (
+          <form method="post" action="/api/coupons/claim" data-claim-form data-auto={wantsClaim ? '1' : undefined}>
+            <UiButton type="submit" full data-claim-btn>Get coupon</UiButton>
+          </form>
+        )}
+        {view.kind === 'mine' && (
+          <>
+            <p class="t-body font-semibold">
+              {view.status === 'issued' ? `In your account · expires ${mmdd(view.expires)}`
+                : view.status === 'used' ? "You've used this coupon. Thanks for walking with us!"
+                : `This coupon expired on ${longDate(view.expires)}.`}
+            </p>
+            {view.status === 'issued' && <p class="t-small mt-1 font-normal text-stone">It's picked for you when you request a route.</p>}
+            <UiButton href="/" variant={view.status === 'issued' ? 'primary' : 'secondary'} full class="mt-4">Find a route</UiButton>
+          </>
+        )}
+        {view.kind === 'closed' && (
+          <>
+            <p class="t-body font-semibold">{view.text}</p>
+            <UiButton href="/" variant="secondary" full class="mt-4">Find a route</UiButton>
+          </>
+        )}
+      </div>
+    </section>
+
+    <h2 class="t-title mt-10">Conditions</h2>
+    <ul class="t-small mt-3 list-disc space-y-1.5 pl-5 font-normal text-stone">
+      {terms.map((t) => <li>{t}</li>)}
+    </ul>
+    <p class="t-small mt-4 font-normal text-stone">Coupons may be withdrawn if they're obtained or used unfairly. See the <a href="/terms#en-10" class="font-semibold text-ink underline underline-offset-2">Terms</a>.</p>
+    {member && <p class="t-small mt-2 font-normal text-stone">Your coupons are listed in <a href="/me#my-coupons" class="font-semibold text-ink underline underline-offset-2">My account</a>.</p>}
+    <AppFootnote class="mt-12 border-t border-hairline pt-6" />
+  </div>
+</BaseLayout>
+
+<script>
+  import { track } from '../scripts/analytics';
+  import { mmdd } from '../lib/coupons';
+  import { PROMO } from '../config/promo';
+
+  const form = document.querySelector<HTMLFormElement>('[data-claim-form]');
+  const msg = document.querySelector<HTMLElement>('[data-claim-msg]')!;
+  const box = document.querySelector<HTMLElement>('[data-coupon-action]')!;
+  const CODE = PROMO.couponCode;
+
+  const say = (text: string, tone: 'ok' | 'error') => {
+    msg.textContent = text;
+    msg.classList.remove('hidden', 'bg-status-error/10', 'text-status-error', 'bg-on-blue-soft');
+    msg.classList.add(...(tone === 'ok' ? ['bg-on-blue-soft'] : ['bg-status-error/10', 'text-status-error']));
+  };
+  const done = (expires: string | null) => {
+    const p = document.createElement('p');
+    p.className = 't-body font-semibold';
+    p.textContent = expires ? `In your account · expires ${mmdd(expires)}` : 'In your account';
+    const a = document.createElement('a');
+    a.href = '/';
+    a.className = 'mt-4 inline-flex min-h-[52px] w-full items-center justify-center rounded-control bg-on-blue px-6 text-[1.0625rem] font-semibold text-white hover:bg-on-blue-hover';
+    a.textContent = 'Find a route';
+    box.replaceChildren(p, a);
+  };
+
+  async function claim() {
+    const btn = form!.querySelector<HTMLButtonElement>('[data-claim-btn]')!;
+    btn.disabled = true;
+    try {
+      const res = await fetch('/api/coupons/claim', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      const data = (await res.json().catch(() => ({}))) as { result?: string; expires_at?: string | null; remaining?: number | null };
+      const result = data.result ?? 'error';
+      track('coupon_claim', { coupon_code: CODE, result });
+      if (result === 'claimed' || result === 'already_claimed') {
+        say(result === 'claimed' ? 'Done — the coupon is in your account.' : 'You already have this coupon.', 'ok');
+        done(data.expires_at ?? null);
+        const left = document.querySelector<HTMLElement>('[data-left]');
+        if (left && typeof data.remaining === 'number') left.textContent = left.textContent!.replace(/\d+ left$/, `${data.remaining} left`);
+        return;
+      }
+      if (result === 'login_required') {
+        location.href = `/login?next=${encodeURIComponent('/coupons?claim=1')}`;
+        return;
+      }
+      say(
+        result === 'sold_out' ? 'Sorry, all the coupons are gone.'
+          : result === 'ended' ? "This coupon isn't available right now."
+          : result === 'not_eligible' ? 'This coupon is for traveler accounts.'
+          : 'Something went wrong. Please try again.',
+        'error',
+      );
+      btn.disabled = result !== 'error';
+    } catch {
+      say('Connection problem. Please try again.', 'error');
+      btn.disabled = false;
+    }
+  }
+
+  if (form) {
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      claim();
+    });
+    // 로그인·가입을 마치고 돌아왔으면(?claim=1) 한 번만 자동으로 받는다 — 주소에서 지워 새로고침해도 다시 누르지 않는다
+    if (form.dataset.auto === '1') {
+      history.replaceState(null, '', '/coupons');
+      claim();
+    }
+  } else if (new URLSearchParams(location.search).has('claim')) {
+    history.replaceState(null, '', '/coupons');
+  }
+</script>

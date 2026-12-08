@@ -7,8 +7,8 @@
  */
 import BaseLayout from '../layouts/BaseLayout.astro';
 import Notice from '../components/account/Notice.astro';
-import { safeNext } from '../lib/supabase';
-import { areaOf, homeFor, inArea, isOnboarded } from '../lib/profile';
+import { onboardingDestination } from '../lib/authNext';
+import { homeFor, inArea, isOnboarded } from '../lib/profile';
 import { dbError, field } from '../lib/forms';
 import { clean } from '../scripts/formSafety';
 import { LEGAL } from '../config/legal';
@@ -23,13 +23,8 @@ const nextParam = Astro.url.searchParams.get('next');
 const nextPath = (nextParam ?? '').split('?')[0];
 // 지기 탭에서 로그인했으면(지기 시작 화면·지기 신청) 가입 후 지기 신청 안내로
 const fromJigi = Astro.cookies.get('yeonon_tab')?.value === 'jigi' || inArea(nextPath, '/partner');
-/** 온보딩 후 갈 곳: 원래 가려던 곳이 새 여행자 회원이 열 수 있는 곳(여행자 화면·공개 루트·지기 신청)이면 그곳, 아니면 첫 화면 */
-const destination = () => {
-  const next = safeNext(nextParam, '');
-  const path = next.split('?')[0];
-  if (next && (path === '/' || inArea(path, '/routes') || path === '/partner' || inArea(path, '/partner/apply') || areaOf(path)?.mode === 'traveler')) return next;
-  return fromJigi ? '/partner' : '/';
-};
+/** 온보딩 후 갈 곳 (lib/authNext.ts — 쿠폰 받기 /coupons?claim=1 처럼 쿼리까지 유지) */
+const destination = () => onboardingDestination(nextParam, fromJigi);
 
 let error: string | null = null;
 let form = { display_name: profile?.display_name ?? '', marketing: false };
